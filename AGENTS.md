@@ -10,7 +10,7 @@
 - 包管理器：pnpm 12.18.0(`packageManager`，Node 26 见 `.node-version` / `devEngines`)，依赖版本集中在 `pnpm-workspace.yaml` 的 `catalog:`，package.json 一律写 `"catalog:"`。workspace 只有 `playground`。
 - 依赖：运行时依赖 tinyglobby、jsonc-parser、scule；peer 依赖 `vue >= 3.0.0` 和 `vite ^5.0.0`。开发用 vite 5 + TS 6 + vue 3.4(catalog 与 playground 共用，勿引入第二份 vue，否则两份 runtime-core 的 `App` 类型不兼容)。
 - 测试：vitest 3(`pnpm test` = `vitest run`)，用例在 `test/`，没有配置文件，直接 import `src/`。
-- CI：`.github/workflows/ci.yml`，Ubuntu / macOS / Windows × Node 22 / 24 / 26，跑 build、lint、test、typecheck 和 playground 的 H5 / 微信小程序构建。发布先在本地 `pnpm release`(bumpp) 打 tag，`.github/workflows/release.yml` 处理 `v*` tag：`changelogithub` 发 release，`pnpm publish` 发 npm。
+- CI：`.github/workflows/ci.yml`，Ubuntu / macOS / Windows × Node 22 / 24 / 26，跑 build、lint、test、typecheck 和 playground 的 H5 / 微信小程序构建。发版在本地执行 `pnpm release --release <版本号>`(bumpp)，它改版本、提交、打 tag 并推送。`.github/workflows/release.yml` 处理 `v*` tag：`changelogithub` 发 release，`pnpm publish` 发 npm。完整步骤见 `CONTRIBUTING.md` 的「发版」一节。
 - Lint：`@antfu/eslint-config`(`pnpm lint` / `lint:fix`)，单引号、无分号，`test/fixtures` 整个目录被忽略(里面有故意写坏的 JSON)。
 
 ## Commands
@@ -27,7 +27,7 @@ pnpm typecheck                # tsc --noEmit
 pnpm dev:play:h5              # 跑 playground 的 dev:h5(需先 pnpm dev)
 pnpm build:play:h5            # 构建 playground H5
 pnpm build:play:mp-weixin     # 构建 playground 微信小程序
-pnpm release                  # 维护者发布：bumpp
+pnpm release --release 0.1.3 # 维护者发版：bumpp 改版本、提交、打 tag、推送
 ```
 
 ## Architecture
@@ -42,7 +42,7 @@ pnpm release                  # 维护者发布：bumpp
 | `src/runtime/index.ts` | 把调用方传入的中间件表和真实 `uni` / `getCurrentPages` 注入 `createGuard`，导出 `createNavigationGuardPlugin` 和 `defineMiddleware` |
 | `src/runtime/types.ts` | `RouteLocation`、`MiddlewareReturn`、`Middleware` 等公开类型 |
 | `client.d.ts` | `virtual:uni-middleware` 的模块声明，类型从 `@uni-helper/vite-plugin-uni-middleware/runtime` 取 |
-| `test/context.test.ts` | 虚拟模块代码生成：全局与页面中间件、`middleware` 数组顺序、pages.json 解析失败 |
+| `test/context.test.ts` | 虚拟模块代码生成：全局与页面中间件、子包页面中间件、`middleware` 数组顺序、pages.json 解析失败 |
 | `test/guard.test.ts` | 手写假 uni 运行时驱动守卫，断言真正发生了哪些导航 |
 | `test/runtime.test.ts` | `createNavigationGuardPlugin` 漏传中间件表时报错，不静默跳过中间件 |
 
@@ -57,7 +57,7 @@ pnpm release                  # 维护者发布：bumpp
 - **回调语义**：改道时把调用方的 `success` / `fail` / `complete` 传给那次跳转；直接取消(`false`)时三个回调都不触发，这是 uni-app 拦截器的行为，README 已写明。
 - **中间件名推导**(scan.ts)：目录段逐段与文件名段比对，相同的段及之后丢弃，剩余目录段 + 文件名段拼成 PascalCase 的 `value`，camelCase 的 `name`；文件名为 `index` 时取父目录名。
 - **根目录**：`programRoot` 同时用于扫描 `middlewareDir` 和读取 `pagesJsonPath`(默认 `process.cwd()`)，两处必须一致，否则找不到 pages.json 或中间件。
-- **虚拟模块**：`middlewares.global` 来自 pages.json 顶层 `middleware` 字段，页面级来自 `pages[].middleware`，key 是页面 `path`。数组里的顺序就是执行顺序，全局排在最前面。只有 `configureServer` 里监听变更，生产构建不监听。
+- **虚拟模块**：`middlewares.global` 来自 pages.json 顶层 `middleware` 字段，页面级来自 `pages[].middleware` 和 `subPackages[].pages[].middleware`。子包页面的 key 是 `root` 加页面 `path` 拼出的完整路由，与 `getCurrentPages()` 的 `route` 一致；`subpackages` 全小写写法同样识别。数组里的顺序就是执行顺序，全局排在最前面。只有 `configureServer` 里监听变更，生产构建不监听。
 - **中间件表必须由 `main.ts` 传给 `createNavigationGuardPlugin(middlewares)`**：小程序构建里 uni-app 的 `manualChunks` 把 `node_modules` 打包成 `common/vendor`、每个项目文件单独成 chunk，运行时(在 `node_modules`)一旦自己 import 虚拟模块，`common/vendor` → 中间件 chunk → `common/vendor` 就成环，构建报 `Circular chunk`，小程序上 `middleware/*.js` 在 `common/vendor` 定义导出之前就调用 `defineMiddleware`，直接抛错。不要在 `src/runtime/index.ts` 里 import `virtual:uni-middleware`。
 - **类型解析**：`client.d.ts` 用包名 import runtime 类型，`tsconfig.json` 的 `paths` 把它指到 `src/runtime/index.ts`，所以仓库内 typecheck 不需要先构建 dist。
 

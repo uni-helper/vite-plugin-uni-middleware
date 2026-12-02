@@ -44,3 +44,16 @@ it('fails and lists candidates when a global middleware name is unknown', async 
 it('names the page when a page middleware name is unknown', async () => {
   await expect(createContext('unknown-page-pages.json').virtualModule()).rejects.toThrow('页面 pages/vip/index')
 })
+
+it('reads middleware configured on subpackage pages with the root prefix', async () => {
+  const code = await createContext('subpackage-pages.json').virtualModule()
+
+  expect(code).toContain('global: [Global]')
+  expect(code).toContain('"pkg/pages/order/index": [Auth,Vip]')
+})
+
+it('accepts the lowercase subpackages alias', async () => {
+  const code = await createContext('lowercase-subpackage-pages.json').virtualModule()
+
+  expect(code).toContain('"pkg/pages/order/index": [Auth]')
+})

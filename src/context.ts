@@ -5,15 +5,25 @@ import { resolve } from 'node:path'
 import { parse, printParseErrorCode } from 'jsonc-parser'
 import { scanMiddlewares } from './scan'
 
+interface PagesJsonPage {
+  middleware?: string[]
+  path: string
+}
+
+interface PagesJsonSubPackage {
+  root: string
+  pages?: PagesJsonPage[]
+}
+
 export class Context {
   options: ResolvedOptions
   middlewares: Middleware[] = []
   pagesJson: {
     middleware?: string[]
-    pages?: {
-      middleware?: string[]
-      path: string
-    }[]
+    pages?: PagesJsonPage[]
+    /** uni-app 同时接受 `subPackages` 和 `subpackages` 两种写法 */
+    subPackages?: PagesJsonSubPackage[]
+    subpackages?: PagesJsonSubPackage[]
   } = {}
 
   constructor(options: ResolvedOptions) {
@@ -64,10 +74,16 @@ export class Context {
   }
 
   get pagesMiddlewares(): { value: Middleware[], key: string }[] {
-    if (!this.pagesJson.pages) {
-      return []
-    }
-    return this.pagesJson.pages.map((page) => {
+    // 子包页面路由是 root 加页面 path。该路由与 getCurrentPages() 返回的 route 相同。
+    const subPackages = this.pagesJson.subPackages ?? this.pagesJson.subpackages ?? []
+    const pages = [
+      ...(this.pagesJson.pages ?? []),
+      ...subPackages.flatMap(subPackage => (subPackage.pages ?? []).map(page => ({
+        ...page,
+        path: `${subPackage.root}/${page.path}`,
+      }))),
+    ]
+    return pages.map((page) => {
       const middlewares = this.findMiddlewaresByMiddlewareNameList(
         page.middleware,
         `页面 ${page.path}`,

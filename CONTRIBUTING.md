@@ -25,7 +25,7 @@
 │   ├── guard.test.ts     # 运行时守卫，用手写的假 uni 运行时驱动
 │   ├── runtime.test.ts   # createNavigationGuardPlugin 的参数校验
 │   ├── scan.test.ts      # 中间件名推导与重名警告
-│   ├── context.test.ts   # 虚拟模块生成、middleware 顺序、pages.json 解析失败
+│   ├── context.test.ts   # 虚拟模块生成、中间件顺序、子包页面中间件、pages.json 解析失败
 │   └── fixtures/         # 扫描用的小目录，不会被 import
 ├── playground/           # 示例 uni-app 应用(workspace 成员，用于本地调试)
 ├── .github/workflows/    # CI
@@ -89,6 +89,22 @@ pnpm vitest run -t "redirect"        # 按用例名筛选
 
 1. Fork 仓库并创建分支，分支名使用 `feat/xxx`、`fix/xxx`、`docs/xxx` 风格。
 2. 提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/zh-hans/)，如 `feat: support async middleware`、`docs: add config table`。
+
+## 发版
+
+只有维护者发版。流程如下：
+
+1. 确认工作区干净。确认 `main` 与远程同步。
+2. 在仓库根目录执行 `pnpm release --release <版本号>`，例如 `pnpm release --release 0.1.3`。
+3. bumpp 做四件事：改 `package.json` 的 `version`，提交 `chore: release v<版本号>`，打同名 tag，推送提交和 tag。命令会先要求确认，输入 `y` 后执行。
+4. 推送 tag 后，`.github/workflows/release.yml` 自动运行。该 workflow 先用 `changelogithub` 发布 GitHub Release，再执行 `pnpm publish --access public --no-git-checks` 发布到 npm。
+5. 在 Actions 页面确认 release workflow 成功。在 npm 页面确认新版本可见。
+
+注意：
+
+- `pnpm publish` 的 `prepublishOnly` 脚本会先执行 `pnpm build`。不要手工上传 `dist`。
+- 不要在已推送 tag 后再次运行 `pnpm release`。先修好问题，再发下一个版本。
+- `release.yml` 用 npm 的 trusted publishing，仓库需要配置 `id-token: write` 权限。该权限已在 workflow 中声明。
 
 ## Pull Request 指南
 

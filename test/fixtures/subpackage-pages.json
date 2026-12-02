@@ -1,0 +1,14 @@
+{
+  "middleware": ["global"],
+  "pages": [
+    { "path": "pages/index/index" }
+  ],
+  "subPackages": [
+    {
+      "root": "pkg",
+      "pages": [
+        { "path": "pages/order/index", "middleware": ["auth", "vip"] }
+      ]
+    }
+  ]
+}

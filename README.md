@@ -208,10 +208,12 @@ type MiddlewareReturn
 
 默认直接写 `pages.json`：
 
-- 顶层 `middleware` 是全局中间件，每个页面都会跑。
-- `pages[].middleware` 只作用于这一页。
-- 全局中间件排在页面中间件前面；同一层里按 `middleware` 数组的顺序执行，同一个名字写两遍也只跑一次。
-- 名字在 `src/middleware` 里找不到时，构建失败，终端列出已扫描到的名字。
+- 顶层 `middleware` 是全局中间件。每个页面都执行它。
+- `pages[].middleware` 只作用于该页面。
+- `subPackages[].pages[].middleware` 只作用于该子包页面。插件用子包的 `root` 加页面 `path` 拼出完整路由。该路由与 `getCurrentPages()` 返回的 `route` 相同。插件用完整路由作为虚拟模块的 key。
+- 插件也接受 `subpackages` 全小写写法。
+- 全局中间件先执行，页面中间件后执行。同一层按 `middleware` 数组的顺序执行。同一个名字写两遍只执行一次。
+- `src/middleware` 里找不到名字时，构建失败。终端列出已扫描到的名字。
 
 ```jsonc
 // src/pages.json
@@ -220,9 +222,19 @@ type MiddlewareReturn
   "pages": [
     { "path": "pages/index/index" },
     { "path": "pages/vip/index", "middleware": ["auth", "vip"] }
+  ],
+  "subPackages": [
+    {
+      "root": "pkg",
+      "pages": [
+        { "path": "pages/order/index", "middleware": ["auth"] }
+      ]
+    }
   ]
 }
 ```
+
+上例里子包页面的完整路由是 `pkg/pages/order/index`。
 
 ### 中间件名
 
@@ -304,7 +316,7 @@ uni-pages 0.4 起移除了 `<route>` 自定义块，写在那里的字段进不�
 
 - 构建期
   1. 扫描 `middlewareDir`，按文件路径推导中间件名，规则见[中间件名](#中间件名)。
-  2. 读取 `pages.json`，把顶层 `middleware` 和 `pages[].middleware` 里的名字换成扫描到的函数。名字不存在时构建失败。
+  2. 读取 `pages.json`，把顶层 `middleware`、`pages[].middleware` 和 `subPackages[].pages[].middleware` 里的名字换成扫描到的函数。子包页面先用 `root` 和页面 `path` 拼成完整路由。名字不存在时构建失败。
   3. 生成虚拟模块 `virtual:uni-middleware`。开发时改中间件或 pages.json 会触发整页刷新。
 - 运行期
   1. `main.ts` 先导入虚拟模块，把中间件表交给 `createNavigationGuardPlugin(middlewares)`，再用 `app.use()` 注册拦截器和 `onShow` 兜底。

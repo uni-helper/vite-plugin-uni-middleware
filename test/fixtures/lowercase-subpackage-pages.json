@@ -1,0 +1,13 @@
+{
+  "pages": [
+    { "path": "pages/index/index" }
+  ],
+  "subpackages": [
+    {
+      "root": "pkg",
+      "pages": [
+        { "path": "pages/order/index", "middleware": ["auth"] }
+      ]
+    }
+  ]
+}
