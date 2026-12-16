@@ -1,17 +1,16 @@
 import type { ModuleNode, Plugin } from 'vite'
 import type { ResolvedOptions, UserOptions } from './types'
 import { resolve } from 'node:path'
-import process from 'node:process'
 import { normalizePath } from 'vite'
 import { resolvedVirtualModuleId, virtualModuleId } from './constant'
 import { Context } from './context'
+import { defaultMiddlewareDir, defaultPagesJsonPath, defaultProgramRoot } from './uni-app-x'
 
 function resolveOptions(userOptions: UserOptions): ResolvedOptions {
   return {
-    middlewareDir: 'src/middleware',
-    pagesJsonPath: 'src/pages.json',
-    programRoot: process.cwd(),
-    ...userOptions,
+    middlewareDir: userOptions.middlewareDir ?? defaultMiddlewareDir(),
+    pagesJsonPath: userOptions.pagesJsonPath ?? defaultPagesJsonPath(),
+    programRoot: userOptions.programRoot ?? defaultProgramRoot(),
   }
 }
 
@@ -25,6 +24,14 @@ export function VitePluginUniMiddleware(userOptions: UserOptions = {}): Plugin {
       const pagesJsonPath = normalizePath(
         resolve(options.programRoot, options.pagesJsonPath),
       )
+      const middlewareDirPath = normalizePath(
+        resolve(options.programRoot, options.middlewareDir),
+      )
+      const middlewareDirPrefix = middlewareDirPath.endsWith('/')
+        ? middlewareDirPath
+        : `${middlewareDirPath}/`
+      const isMiddlewareFile = (path: string): boolean =>
+        normalizePath(path).startsWith(middlewareDirPrefix)
       watcher.add(pagesJsonPath)
       const reloadModule = (module: ModuleNode | undefined, path = '*'): void => {
         if (module) {
@@ -42,23 +49,18 @@ export function VitePluginUniMiddleware(userOptions: UserOptions = {}): Plugin {
         reloadModule(module)
       }
 
-      watcher.on('change', async (path) => {
-        path = normalizePath(path)
-        if (pagesJsonPath === path || path.includes(options.middlewareDir)) {
+      watcher.on('change', (path) => {
+        const normalized = normalizePath(path)
+        if (pagesJsonPath === normalized || isMiddlewareFile(normalized))
           updateVirtualModule()
-        }
       })
-      watcher.on('add', async (path) => {
-        path = normalizePath(path)
-        if (path.includes(options.middlewareDir)) {
+      watcher.on('add', (path) => {
+        if (isMiddlewareFile(path))
           updateVirtualModule()
-        }
       })
-      watcher.on('unlink', async (path) => {
-        path = normalizePath(path)
-        if (path.includes(options.middlewareDir)) {
+      watcher.on('unlink', (path) => {
+        if (isMiddlewareFile(path))
           updateVirtualModule()
-        }
       })
     },
     async resolveId(id) {

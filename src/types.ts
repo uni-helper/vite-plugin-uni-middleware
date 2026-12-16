@@ -1,14 +1,14 @@
 export interface Options {
   /**
-   * @default "src/middleware"
+   * @default "src/middleware"（uni-app-x 为 "middleware"）
    */
   middlewareDir: string
   /**
-   * @default "src/pages.json"
+   * @default "src/pages.json"（uni-app-x 为 "pages.json"）
    */
   pagesJsonPath: string
   /**
-   * @default "process.cwd()"
+   * @default process.cwd()（uni-app-x 优先 UNI_INPUT_DIR）
    */
   programRoot: string
 }

@@ -4,10 +4,13 @@ import { camelCase, pascalCase, splitByCase } from 'scule'
 import { glob } from 'tinyglobby'
 import { normalizePath } from 'vite'
 
+const VALID_IDENTIFIER = /^[A-Z_$][\w$]*$/i
+
 export async function scanMiddlewares(options: ResolvedOptions): Promise<Middleware[]> {
   const middlewares: Middleware[] = []
-  const files = await glob('**/*.(js|ts)', {
-    ignore: ['node_modules', '.git', '**/__*__/*'],
+  // .uts 是 UTS 脚本，.d.ts 只有类型没有运行时导出，两者都不能作为中间件加载。
+  const files = await glob('**/*.{js,ts}', {
+    ignore: ['node_modules', '.git', '**/__*__/*', '**/*.d.ts'],
     onlyFiles: true,
     cwd: resolve(options.programRoot, options.middlewareDir),
     expandDirectories: false,
@@ -35,8 +38,16 @@ export async function scanMiddlewares(options: ResolvedOptions): Promise<Middlew
     const middlewareName
       = pascalCase(middlewareNameParts) + pascalCase(fileNameParts)
 
-    const value = pascalCase(middlewareName).replace(/["']/g, '')
-    const name = camelCase(value)
+    const rawValue = pascalCase(middlewareName).replace(/["']/g, '')
+    const name = camelCase(rawValue)
+    let value = rawValue
+    // 文件名可能以数字开头或带符号，不能直接作为 import 绑定名
+    if (!VALID_IDENTIFIER.test(value)) {
+      let index = middlewares.length + 1
+      do {
+        value = `middlewareImport${index++}`
+      } while (middlewares.some(m => m.value === value))
+    }
 
     const existing = middlewares.find(m => m.name === name)
     if (existing) {

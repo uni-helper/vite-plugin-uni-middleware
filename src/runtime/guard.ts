@@ -21,9 +21,18 @@ export interface NavigationArgs {
   [key: string]: unknown
 }
 
+/** uni-app-x 应用路由事件用到的字段 */
+export interface GuardRouteEvent {
+  path: string
+  query?: Record<string, unknown>
+  routeEventId?: string
+}
+
 /** 页面栈里的页面，只取拦截需要用到的字段 */
 export interface GuardPage {
   route: string
+  /** uni-app-x 的 UniPage 用 options 提供页面查询参数 */
+  options?: Record<string, unknown>
   $page?: { fullPath?: string }
 }
 
@@ -47,6 +56,10 @@ export interface Guard {
   install: () => void
   /** 在页面 `onShow` 里调用，兜住拦截器看不到的入口 */
   handlePageShow: () => void
+  /** 在 `uni.onBeforeAppRoute` 里调用，记录拦截器放行的导航 */
+  handleBeforeAppRoute: (event: GuardRouteEvent) => void
+  /** 在 `uni.onAppRoute` 里调用，处理拦截器没覆盖到的入口 */
+  handleAppRoute: (event: GuardRouteEvent) => void
 }
 
 type Action
@@ -61,6 +74,10 @@ type Evaluation = { action: Action | undefined } | { promise: Promise<Action | u
 
 const NAVIGATE_METHODS: NavigateMethod[] = ['navigateTo', 'redirectTo', 'reLaunch', 'switchTab']
 
+interface AllowedNavigation {
+  route: string
+}
+
 /**
  * 创建导航守卫。拦截器负责在跳转前判定，`onShow` 兜住拦截器看不到的入口
  * (TabBar 点击、冷启动、H5 直接改地址)。
@@ -71,8 +88,11 @@ export function createGuard(options: GuardOptions): Guard {
 
   // 守卫自己发起的导航会再次进入拦截器，用 bypass 放行，否则会递归
   let bypass = false
-  // 拦截器已放行、页面还没显示出来的 route，onShow 兜底时不再重复执行中间件
-  let allowedRoute: string | undefined
+  // 拦截器已放行、页面还没显示出来的 route。可能有多次导航同时等待页面显示。
+  const allowedNavigations: AllowedNavigation[] = []
+  // uni-app-x 的 onAppRoute 晚于页面 onShow。页面 onShow 里再导航会消费
+  // allowedNavigations，所以这里按路由事件 ID 留住已放行的导航。
+  const allowedRouteEvents = new Set<string>()
   // 最近显示过的页面。同一页面再次 onShow(如从后台切回)时不重复执行
   let shownRoute: string | undefined
   // 兜底路径已经离开的页面，用来拦住 A→B→A 这种互相重定向
@@ -81,7 +101,7 @@ export function createGuard(options: GuardOptions): Guard {
   function toLocation(page: GuardPage): RouteLocation {
     return {
       route: page.route,
-      url: page.$page?.fullPath || `/${page.route}`,
+      url: page.$page?.fullPath || fullPathFromOptions(page.route, page.options),
     }
   }
 
@@ -101,7 +121,13 @@ export function createGuard(options: GuardOptions): Guard {
       return { type: 'block' }
     if (typeof result === 'string')
       return { type: 'navigate', method: 'redirectTo', url: result, options: {} }
-    return { type: 'navigate', method: result.method ?? 'redirectTo', url: result.url, options: result.options ?? {} }
+    if (result !== null && typeof result === 'object' && typeof result.url === 'string') {
+      const method = result.method ?? 'redirectTo'
+      if (NAVIGATE_METHODS.includes(method))
+        return { type: 'navigate', method, url: result.url, options: result.options ?? {} }
+    }
+    reportError(new TypeError('[vite-plugin-uni-middleware] middleware returned an invalid value; return undefined, true, false, a url string, or { url, method?, options? }'))
+    return undefined
   }
 
   function evaluate(to: RouteLocation, from: RouteLocation | undefined): Evaluation {
@@ -189,9 +215,26 @@ export function createGuard(options: GuardOptions): Guard {
     }
   }
 
+  function takeAllowedNavigation(route: string): AllowedNavigation | undefined {
+    const index = allowedNavigations.findIndex(entry => entry.route === route)
+    if (index === -1)
+      return undefined
+    const [entry] = allowedNavigations.splice(index, 1)
+    return entry
+  }
+
+  function markAllowed(method: NavigateMethod, route: string): AllowedNavigation | undefined {
+    // switchTab 切到当前 tab 页时不会触发页面显示，记录标记会留到下一次进入该页
+    if (method === 'switchTab' && lastPageLocation()?.route === route)
+      return undefined
+    const entry: AllowedNavigation = { route }
+    allowedNavigations.push(entry)
+    return entry
+  }
+
   function allow(method: NavigateMethod, args: NavigationArgs, route: string): void {
-    allowedRoute = route
-    clearAllowedOnFail(args, route)
+    const allowed = markAllowed(method, route)
+    clearAllowedOnFail(args, allowed)
     replay(method, args)
   }
 
@@ -199,11 +242,14 @@ export function createGuard(options: GuardOptions): Guard {
    * 平台导航失败时清掉“已放行”标记。否则下一次不经拦截器的入口
    * (TabBar 点击、冷启动)进入同一个 route 时会跳过中间件。
    */
-  function clearAllowedOnFail(args: NavigationArgs, route: string): void {
+  function clearAllowedOnFail(args: NavigationArgs, allowed: AllowedNavigation | undefined): void {
+    if (!allowed)
+      return
     const fail = args.fail
     args.fail = (result) => {
-      if (allowedRoute === route)
-        allowedRoute = undefined
+      const index = allowedNavigations.indexOf(allowed)
+      if (index !== -1)
+        allowedNavigations.splice(index, 1)
       fail?.(result)
     }
   }
@@ -222,8 +268,6 @@ export function createGuard(options: GuardOptions): Guard {
     if (!to)
       return args
 
-    // 新的一次导航开始，上一次“已放行”的标记不再可信
-    allowedRoute = undefined
     const evaluation = evaluate(to, lastPageLocation())
 
     if ('promise' in evaluation) {
@@ -239,8 +283,8 @@ export function createGuard(options: GuardOptions): Guard {
 
     if (!evaluation.action) {
       // 同步放行，交给平台按原样执行
-      allowedRoute = to.route
-      clearAllowedOnFail(args, to.route)
+      const allowed = markAllowed(method, to.route)
+      clearAllowedOnFail(args, allowed)
       return args
     }
 
@@ -249,12 +293,15 @@ export function createGuard(options: GuardOptions): Guard {
   }
 
   function settleShown(action: Action | undefined, route: string): void {
+    const pages = getPages()
+    if (pages[pages.length - 1]?.route !== route)
+      return
     if (!action) {
       redirectChain.length = 0
       return
     }
     if (action.type === 'block') {
-      if (getPages().length < 2) {
+      if (pages.length < 2) {
         reportError(new Error(`middleware returned false on ${route}, but it is the first page in the stack, so there is nothing to go back to; return a redirect url instead`))
         return
       }
@@ -280,6 +327,22 @@ export function createGuard(options: GuardOptions): Guard {
     apply(action)
   }
 
+  function evaluateShownPage(route: string, to: RouteLocation, from: RouteLocation | undefined, wasAllowed: boolean): void {
+    if (wasAllowed) {
+      redirectChain.length = 0
+      shownRoute = route
+      return
+    }
+    if (route === shownRoute)
+      return
+    shownRoute = route
+    const evaluation = evaluate(to, from)
+    if ('promise' in evaluation)
+      void evaluation.promise.then(action => settleShown(action, route))
+    else
+      settleShown(evaluation.action, route)
+  }
+
   /**
    * 页面显示后的兜底检查。拦截器没覆盖到的入口在这里判定，
    * 拦截器已放行和同一页面重复显示的则直接跳过。
@@ -290,22 +353,43 @@ export function createGuard(options: GuardOptions): Guard {
     if (!page)
       return
 
-    const wasAllowed = allowedRoute === page.route
-    allowedRoute = undefined
-    if (wasAllowed)
-      redirectChain.length = 0
-    if (page.route === shownRoute)
-      return
-    shownRoute = page.route
-    if (wasAllowed)
-      return
-
+    const wasAllowed = takeAllowedNavigation(page.route) !== undefined
     const previous = pages[pages.length - 2]
-    const evaluation = evaluate(toLocation(page), previous ? toLocation(previous) : undefined)
-    if ('promise' in evaluation)
-      void evaluation.promise.then(action => settleShown(action, page.route))
+    evaluateShownPage(page.route, toLocation(page), previous ? toLocation(previous) : undefined, wasAllowed)
+  }
+
+  function handleBeforeAppRoute(event: GuardRouteEvent): void {
+    const allowed = takeAllowedNavigation(event.path)
+    if (!allowed)
+      return
+    if (event.routeEventId)
+      allowedRouteEvents.add(event.routeEventId)
     else
-      settleShown(evaluation.action, page.route)
+      allowedNavigations.push(allowed)
+  }
+
+  function findPreviousPage(route: string, pages: GuardPage[]): GuardPage | undefined {
+    for (let index = pages.length - 1; index >= 0; index--) {
+      if (pages[index].route === route)
+        return pages[index - 1]
+    }
+    return pages[pages.length - 2]
+  }
+
+  function handleAppRoute(event: GuardRouteEvent): void {
+    if (event.routeEventId && allowedRouteEvents.delete(event.routeEventId)) {
+      redirectChain.length = 0
+      shownRoute = event.path
+      return
+    }
+    const wasAllowed = takeAllowedNavigation(event.path) !== undefined
+    const previous = findPreviousPage(event.path, getPages())
+    evaluateShownPage(
+      event.path,
+      { route: event.path, url: fullPathFromOptions(event.path, event.query) },
+      previous ? toLocation(previous) : undefined,
+      wasAllowed,
+    )
   }
 
   /** 注册四个导航 API 的拦截器；重复调用会重复注册，插件只调用一次 */
@@ -314,9 +398,20 @@ export function createGuard(options: GuardOptions): Guard {
       uni.addInterceptor(method, { invoke: args => intercept(method, args) })
   }
 
-  return { handlePageShow, install }
+  return { handlePageShow, handleBeforeAppRoute, handleAppRoute, install }
 }
 
 function isPromise(value: unknown): value is Promise<MiddlewareReturn> {
   return typeof (value as PromiseLike<unknown> | undefined)?.then === 'function'
+}
+
+/**
+ * uni-app-x 的 UniPage 没有 `$page.fullPath`。这里用 `route` 和 `options` 拼出完整地址。
+ */
+function fullPathFromOptions(route: string, options: Record<string, unknown> | undefined): string {
+  const query = Object.entries(options ?? {})
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
+    .join('&')
+  return query ? `/${route}?${query}` : `/${route}`
 }

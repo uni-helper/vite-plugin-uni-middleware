@@ -4,7 +4,7 @@ export interface RouteLocation {
   route: string
   /**
    * 完整地址，带前导斜杠和查询串，例如 `/pages/login/index?from=home`。
-   * 由 `onShow` 兜底进入的页面取不到查询串，这时只有 `/` 加 `route`。
+   * 兜底路径拿不到查询串时，这里只有 `/` 加 `route`。uni-app-x 用 UniPage 的 `options` 恢复查询串。
    */
   url: string
 }
