@@ -34,3 +34,10 @@ it('warns when two files resolve to the same middleware name', async () => {
   expect(String(warn.mock.calls[0][0])).toContain('auth')
   warn.mockRestore()
 })
+
+it('creates a valid import identifier for a name that starts with a digit', async () => {
+  const files = await scanMiddlewares(options('numeric-middleware'))
+
+  expect(files.map(file => file.name)).toEqual(['404'])
+  expect(files[0].value).toMatch(/^[A-Z_$][\w$]*$/i)
+})

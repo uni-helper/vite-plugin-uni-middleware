@@ -1,57 +1,14 @@
-import type { GuardPage, MiddlewareMap, NavigationArgs } from '../src/runtime/guard'
+import type { GuardPage, MiddlewareMap } from '../src/runtime/guard'
 import { expect, it, vi } from 'vitest'
 import { createGuard } from '../src/runtime/guard'
-
-interface NavigationCall {
-  method: string
-  args: NavigationArgs
-}
-
-/**
- * 假的 uni 运行时。拦截器语义照 `@dcloudio/uni-h5` 的 `queue` 实现：
- * `invoke` 返回 `false` 取消导航，返回其它值继续用原参数调用。
- */
-function createUni() {
-  const interceptors = new Map<string, Array<(args: NavigationArgs) => unknown>>()
-  const calls: NavigationCall[] = []
-  // 平台拒绝的地址(页面不存在、页面栈满等)，用来模拟导航失败
-  const failingUrls = new Set<string>()
-
-  function run(method: string, args: NavigationArgs): void {
-    for (const invoke of interceptors.get(method) ?? []) {
-      if (invoke(args) === false)
-        return
-    }
-    if (failingUrls.has(args.url)) {
-      args.fail?.({ errMsg: `${method}:fail` })
-      args.complete?.({ errMsg: `${method}:fail` })
-      return
-    }
-    calls.push({ method, args })
-    args.success?.({ errMsg: `${method}:ok` })
-    args.complete?.({ errMsg: `${method}:ok` })
-  }
-
-  const uni = {
-    addInterceptor(method: string, hook: { invoke: (args: NavigationArgs) => unknown }): void {
-      interceptors.set(method, [...(interceptors.get(method) ?? []), hook.invoke])
-    },
-    navigateTo: (args: NavigationArgs) => run('navigateTo', args),
-    redirectTo: (args: NavigationArgs) => run('redirectTo', args),
-    reLaunch: (args: NavigationArgs) => run('reLaunch', args),
-    switchTab: (args: NavigationArgs) => run('switchTab', args),
-    navigateBack: (args: Record<string, unknown> = {}) => run('navigateBack', { url: '', ...args }),
-  }
-
-  return { uni, calls, failingUrls }
-}
+import { createFakeUni } from './helpers/fake-uni'
 
 function createPage(route: string, fullPath = `/${route}`): GuardPage {
   return { route, $page: { fullPath } }
 }
 
 function setup(middlewares: MiddlewareMap, stack: GuardPage[], reportError = vi.fn()) {
-  const { uni, calls, failingUrls } = createUni()
+  const { uni, calls, failingUrls } = createFakeUni()
   const guard = createGuard({ uni, getPages: () => stack, middlewares, reportError })
   guard.install()
   return { uni, calls, failingUrls, guard, reportError, stack }
@@ -76,6 +33,37 @@ it('gives middlewares the target and current page as route locations', () => {
   expect(middleware).toHaveBeenCalledWith(
     { route: 'pages/vip/index', url: '/pages/vip/index?level=2' },
     { route: 'pages/home/index', url: '/pages/home/index?tab=1' },
+  )
+})
+
+it('builds page locations from UniPage options when $page.fullPath is missing', () => {
+  const middleware = vi.fn()
+  const stack: GuardPage[] = [
+    { route: 'pages/home/index', options: { tab: '1', from: 'home' } },
+  ]
+  const { uni } = setup({ global: [middleware] }, stack)
+
+  uni.navigateTo({ url: '/pages/vip/index?level=2' })
+
+  expect(middleware).toHaveBeenCalledWith(
+    { route: 'pages/vip/index', url: '/pages/vip/index?level=2' },
+    { route: 'pages/home/index', url: '/pages/home/index?tab=1&from=home' },
+  )
+})
+
+it('reads query parameters from UniPage options on the fallback', () => {
+  const middleware = vi.fn()
+  const stack: GuardPage[] = [
+    { route: 'pages/home/index' },
+    { route: 'pages/vip/index', options: { level: '2' } },
+  ]
+  const { guard } = setup({ 'pages/vip/index': [middleware] }, stack)
+
+  guard.handlePageShow()
+
+  expect(middleware).toHaveBeenCalledWith(
+    { route: 'pages/vip/index', url: '/pages/vip/index?level=2' },
+    { route: 'pages/home/index', url: '/pages/home/index' },
   )
 })
 
@@ -192,6 +180,19 @@ it('reports a broken middleware and lets the navigation continue', () => {
   expect(calls.map(call => call.method)).toEqual(['navigateTo'])
 })
 
+it.each([
+  ['null', null],
+  ['an unsupported method', { url: '/pages/login/index', method: 'navigateBack' }],
+] as const)('reports a middleware result with %s and lets the navigation continue', (_label, result) => {
+  const { uni, calls, reportError } = setup({
+    global: [() => result as never],
+  }, [createPage('pages/home/index')])
+
+  expect(() => uni.navigateTo({ url: '/pages/a/index' })).not.toThrow()
+  expect(reportError).toHaveBeenCalledTimes(1)
+  expect(calls.map(call => call.method)).toEqual(['navigateTo'])
+})
+
 it('guards a tab bar entry that never reaches the navigation apis', () => {
   const middleware = vi.fn(() => '/pages/login/index')
   const stack = [createPage('pages/home/index')]
@@ -221,6 +222,64 @@ it('waits for an async middleware on the onShow fallback', async () => {
   expect(calls[0].method).toBe('redirectTo')
 })
 
+it('ignores an async fallback result after another page is shown', async () => {
+  const blocker = Promise.withResolvers<string>()
+  const middleware = vi.fn(() => blocker.promise)
+  const stack = [createPage('pages/secret/index')]
+  const { guard, calls } = setup({ 'pages/secret/index': [middleware] }, stack)
+
+  guard.handlePageShow()
+  stack.splice(0, stack.length, createPage('pages/home/index'))
+  guard.handlePageShow()
+  blocker.resolve('/pages/login/index')
+  await blocker.promise
+  await Promise.resolve()
+
+  expect(middleware).toHaveBeenCalledTimes(1)
+  expect(calls).toHaveLength(0)
+})
+
+it('keeps allow marks from navigation that resolves while another page is opening', async () => {
+  const blocker = Promise.withResolvers<void>()
+  const pending = vi.fn(async () => {
+    await blocker.promise
+  })
+  const quick = vi.fn()
+  const stack = [createPage('pages/home/index')]
+  const { uni, calls, guard } = setup({
+    'pages/pending/index': [pending],
+    'pages/quick/index': [quick],
+  }, stack)
+
+  uni.navigateTo({ url: '/pages/pending/index' })
+  uni.navigateTo({ url: '/pages/quick/index' })
+  blocker.resolve()
+  await vi.waitFor(() => expect(calls).toHaveLength(2))
+
+  stack.push(createPage('pages/quick/index'))
+  guard.handlePageShow()
+  stack.push(createPage('pages/pending/index'))
+  guard.handlePageShow()
+
+  expect(quick).toHaveBeenCalledTimes(1)
+  expect(pending).toHaveBeenCalledTimes(1)
+})
+
+it('does not skip a later entry after switchTab targets the current page', () => {
+  const middleware = vi.fn()
+  const stack = [createPage('pages/home/index')]
+  const { uni, guard } = setup({ 'pages/home/index': [middleware] }, stack)
+
+  guard.handlePageShow()
+  uni.switchTab({ url: '/pages/home/index' })
+  stack.push(createPage('pages/other/index'))
+  guard.handlePageShow()
+  stack.push(createPage('pages/home/index'))
+  guard.handlePageShow()
+
+  expect(middleware).toHaveBeenCalledTimes(3)
+})
+
 it('does not run middlewares again when the same page shows twice', () => {
   const middleware = vi.fn()
   const stack = [createPage('pages/vip/index')]
@@ -242,6 +301,44 @@ it('does not run middlewares again for a page the interceptor already allowed', 
   guard.handlePageShow()
 
   expect(middleware).toHaveBeenCalledTimes(1)
+})
+
+it('does not repeat an allowed page when its onShow starts another navigation', () => {
+  const vip = vi.fn()
+  const next = vi.fn()
+  const stack = [createPage('pages/home/index')]
+  const { uni, guard } = setup({ 'pages/vip/index': [vip], 'pages/next/index': [next] }, stack)
+
+  uni.navigateTo({ url: '/pages/vip/index' })
+  guard.handleBeforeAppRoute({ path: 'pages/vip/index', routeEventId: 'route-1' })
+  // 页面 onShow 里又发起一次导航，前一次放行的事件还没等到 onAppRoute
+  uni.navigateTo({ url: '/pages/next/index' })
+  guard.handleAppRoute({ path: 'pages/vip/index', routeEventId: 'route-1' })
+
+  expect(vip).toHaveBeenCalledTimes(1)
+  expect(next).toHaveBeenCalledTimes(1)
+
+  guard.handleBeforeAppRoute({ path: 'pages/next/index', routeEventId: 'route-2' })
+  guard.handleAppRoute({ path: 'pages/next/index', routeEventId: 'route-2' })
+  expect(next).toHaveBeenCalledTimes(1)
+})
+
+it('uses the route event path and query for the uni-app-x fallback', () => {
+  const middleware = vi.fn()
+  const stack = [
+    createPage('pages/home/index'),
+    createPage('pages/vip/index'),
+    createPage('pages/next/index'),
+  ]
+  const { guard } = setup({ 'pages/vip/index': [middleware] }, stack)
+
+  guard.handleBeforeAppRoute({ path: 'pages/vip/index', routeEventId: 'route-1' })
+  guard.handleAppRoute({ path: 'pages/vip/index', query: { level: '2' }, routeEventId: 'route-1' })
+
+  expect(middleware).toHaveBeenCalledWith(
+    { route: 'pages/vip/index', url: '/pages/vip/index?level=2' },
+    { route: 'pages/home/index', url: '/pages/home/index' },
+  )
 })
 
 it('goes back when a shown page is blocked and the stack has a previous page', () => {
