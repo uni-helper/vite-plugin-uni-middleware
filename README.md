@@ -16,7 +16,9 @@
   <a href="https://github.com/ModyQyW"><img src="https://img.shields.io/badge/Maintainer-ModyQyW-blue?style=for-the-badge" alt="Maintainer"></a>
 </p>
 
-在 Vite 驱动的 uni-app 中使用路由中间件。中间件写在 `src/middleware` 目录里，构建时由插件扫描并生成虚拟模块，运行时在跳转发生前执行。页面和全局都可以挂中间件，返回值决定放行、取消还是改道。
+在 Vite 驱动的 uni-app 中使用路由中间件。中间件写在 `src/middleware` 目录里。构建时，插件扫描中间件并生成虚拟模块。运行时，插件在跳转发生前执行中间件。页面和全局都可以挂中间件。返回值决定放行、取消还是改道。
+
+插件支持 uni-app x 蒸汽模式、TypeScript 和 `.uvue` 页面。插件不支持 uni-app x VDOM 模式和 UTS。详见 [uni-app-x](#uni-app-x)。
 
 不想看文档？直接问 AI 🤖 <a href="https://deepwiki.com/uni-helper/vite-plugin-uni-middleware"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
 
@@ -86,13 +88,87 @@ export function createApp() {
 }
 ```
 
+## uni-app-x
+
+插件支持 uni-app x 的以下能力：
+
+- 蒸汽模式（vapor）。
+- TypeScript 和 JavaScript 中间件。
+- `.uvue` 页面。
+
+插件不支持 VDOM 模式。插件不扫描 UTS 文件。`.uts` 中间件不会加载。
+
+### 项目结构
+
+uni-app x 只使用项目根目录结构。插件通过 `UNI_APP_X=true` 识别 uni-app x 项目，并自动使用这些默认值：
+
+| 选项 | uni-app | uni-app x |
+| --- | --- | --- |
+| `middlewareDir` | `"src/middleware"` | `"middleware"` |
+| `pagesJsonPath` | `"src/pages.json"` | `"pages.json"` |
+| `programRoot` | `process.cwd()` | `UNI_INPUT_DIR` 或 `process.cwd()` |
+
+显式传入的选项优先于默认值。需要其他位置时，请显式传入选项。
+
+### 入口文件
+
+`main.ts` 的写法和快速开始相同。uni-app x 的 App 组件是 `App.uvue`：
+
+```ts
+// main.ts
+import { createNavigationGuardPlugin } from '@uni-helper/vite-plugin-uni-middleware/runtime'
+import { middlewares } from 'virtual:uni-middleware'
+import { createSSRApp } from 'vue'
+import App from './App.uvue'
+
+export function createApp() {
+  const app = createSSRApp(App)
+  app.use(createNavigationGuardPlugin(middlewares))
+  return { app }
+}
+```
+
+### 中间件和页面
+
+中间件文件可以是 `.ts` 或 `.js` 文件。例如：
+
+```ts
+// middleware/auth.ts
+import { defineMiddleware } from '@uni-helper/vite-plugin-uni-middleware/runtime'
+
+export default defineMiddleware((to) => {
+  if (!isLogin()) {
+    return '/pages/login/index'
+  }
+})
+```
+
+页面级中间件写在 `.uvue` 页面的 `definePage` 中。这需要 `vite-plugin-uni-pages`：
+
+```vue
+<!-- pages/vip/index.uvue -->
+<script setup lang="ts">
+definePage({
+  middleware: ['auth', 'vip'],
+})
+</script>
+```
+
+### 运行时说明
+
+uni-app x 蒸汽模式不支持 `app.mixin()`。插件检测 `uni.onAppRoute` 和 `uni.onBeforeAppRoute`。运行时提供这两个 API 时，插件用应用路由事件执行页面显示后的兜底检查，不调用 `app.mixin()`。
+
+这两个 API 从 HBuilderX 5.25 开始提供。蒸汽模式和 `main.ts` 从 HBuilderX 5.31 开始支持。请使用 HBuilderX 5.31 或更高版本。
+
+如果页面栈来自 uni-app x 的 `UniPage`，插件用 `route` 和 `options` 构造完整地址。`to.url` 和 `from.url` 包含查询串。
+
 ## 拦截方式
 
-守卫有两个入口，覆盖 uni-app 里的所有页面进入方式。
+守卫有两个入口，覆盖 uni-app 和 uni-app x 里的所有页面进入方式。
 
-**导航 API 拦截器优先。** `uni.navigateTo`、`uni.redirectTo`、`uni.reLaunch`、`uni.switchTab` 调用时先执行中间件，被拦下的跳转不会发生，页面不会渲染，页面栈也不会多出一层。中间件是同步函数时，放行的跳转由平台原样执行；中间件返回 Promise 时，守卫先取消这次跳转，等结果出来再自己发起。
+**导航 API 拦截器优先。** `uni.navigateTo`、`uni.redirectTo`、`uni.reLaunch`、`uni.switchTab` 调用时先执行中间件。被拦下的跳转不会发生，页面不会渲染，页面栈也不会多出一层。中间件是同步函数时，放行的跳转由平台原样执行。中间件返回 Promise 时，守卫先取消这次跳转，等结果出来再自己发起。
 
-**`onShow` 兜底。** 有三类入口不经过上面四个 API：TabBar 点击(微信小程序点击 TabBar 走的是原生逻辑，不会触发 `uni.switchTab`)、小程序冷启动、H5 直接改地址栏。页面显示后守卫再执行一次中间件，需要改道时再跳走。这条路径上页面已经渲染出来，会看到一次短暂的闪现。
+**页面显示兜底。** 有三类入口不经过上面四个 API：TabBar 点击（微信小程序点击 TabBar 走的是原生逻辑，不会触发 `uni.switchTab`）、小程序冷启动、H5 直接改地址栏。页面显示后，守卫再执行一次中间件。需要改道时，守卫再跳走。这条路径上页面已经渲染出来，会看到一次短暂的闪现。经典 uni-app 用 `onShow` mixin 执行兜底检查。uni-app x 蒸汽模式不支持 mixin，改用 `uni.onBeforeAppRoute` 和 `uni.onAppRoute` 执行同一个检查。
 
 ```mermaid
 flowchart TD
@@ -100,14 +176,14 @@ flowchart TD
   B -->|放行| C["平台按原参数导航"]
   B -->|返回跳转地址| D["守卫发起跳转"]
   B -->|返回 false| E["取消，留在原页面"]
-  F["TabBar 点击 / 冷启动 / 直接改地址"] --> G["页面 onShow"]
+  F["TabBar 点击 / 冷启动 / 直接改地址"] --> G["页面 onShow / 应用路由事件"]
   G --> H["兜底执行中间件"]
   H -->|放行| I["页面保持显示"]
   H -->|返回跳转地址| D
   H -->|返回 false| J["回退一页"]
 ```
 
-两条路径不会重复执行同一组中间件：拦截器放行的页面显示时直接跳过，同一页面反复 `onShow`(比如从后台切回)也只执行一次。
+两条路径不会重复执行同一组中间件。拦截器放行的页面显示时直接跳过。同一页面反复显示（比如从后台切回）时，中间件也只执行一次。
 
 两次页面之间互相跳转会被拦住：守卫记录已经离开的页面，发现又跳回时就停止跳转并报错。
 
@@ -120,7 +196,7 @@ flowchart TD
 | `string` | 当作跳转地址，用 `uni.redirectTo` 跳转 |
 | `{ url, method?, options? }` | 指定跳转方式，`method` 默认 `redirectTo`，可选 `navigateTo`、`redirectTo`、`reLaunch`、`switchTab` |
 
-多个中间件按「全局 → 页面」的顺序执行，遇到第一个不放行的结果就停下，后面的中间件不再执行。中间件抛出的异常会打印到控制台，然后继续执行下一个，不会把用户卡在页面上。
+多个中间件按「全局 → 页面」的顺序执行，遇到第一个不放行的结果就停下，后面的中间件不再执行。中间件抛出的异常或无效返回值会打印到控制台，然后继续执行下一个，不会把用户卡在页面上。
 
 中间件可以返回 Promise，守卫会等它结束再决定：
 
@@ -143,22 +219,22 @@ interface RouteLocation {
 }
 ```
 
-`onShow` 兜底时拿不到查询串，`from` 的 `url` 只有 `/${route}`。
+兜底路径拿不到查询串时，`url` 只有 `/${route}`。uni-app x 从 UniPage 的 `options` 和路由事件的 `query` 恢复查询串。
 
 ## 已知问题
 
 - TabBar 点击、冷启动、H5 直接改地址只能等页面显示后再判断，受保护的页面会先渲染出来。要求完全不闪现，就把受保护页面放在普通页面里，别放进 TabBar。
 - 被拦下的导航不会触发 `success` 和 `fail`，这是 uni-app 拦截器本身的行为。中间件给了跳转地址时，调用方的回调会挂到那次跳转上。
 - 守卫跑在客户端，只能管界面。接口权限仍然要在服务端校验。
-- H5 和小程序已用 playground 构建验证，App 平台没有验证过。
+- H5 和小程序已用 playground 构建验证。App 平台没有验证。uni-app x 蒸汽模式按官方运行时 API 实现，当前仓库没有 uni-app x 构建验证。
 
 ## 配置
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `middlewareDir` | `string` | `"src/middleware"` | 中间件目录 |
-| `pagesJsonPath` | `string` | `"src/pages.json"` | pages.json 的路径 |
-| `programRoot` | `string` | `process.cwd()` | 上面两个相对路径的根目录 |
+| `middlewareDir` | `string` | `"src/middleware"`（uni-app x 为 `"middleware"`） | 中间件目录 |
+| `pagesJsonPath` | `string` | `"src/pages.json"`（uni-app x 为 `"pages.json"`） | pages.json 的路径 |
+| `programRoot` | `string` | `process.cwd()`（uni-app x 优先 `UNI_INPUT_DIR`） | 上面两个相对路径的根目录 |
 
 ## API 参考
 
@@ -176,7 +252,7 @@ function defineMiddleware(middleware: Middleware): Middleware
 function createNavigationGuardPlugin(middlewares: MiddlewareMap): ObjectPlugin
 ```
 
-创建 Vue 插件，在 `main.ts` 里用 `app.use()` 注册。`middlewares` 就是虚拟模块 `virtual:uni-middleware` 导出的映射。注册会做两件事：给四个导航 API 添加拦截器，以及给所有页面混入 `onShow` 兜底。
+创建 Vue 插件，在 `main.ts` 里用 `app.use()` 注册。`middlewares` 就是虚拟模块 `virtual:uni-middleware` 导出的映射。注册会做两件事：给四个导航 API 添加拦截器，以及安装页面显示后的兜底检查。经典 uni-app 用 `app.mixin()` 混入 `onShow`。uni-app x 检测到 `uni.onAppRoute` 时改用应用路由事件，不调用 `app.mixin()`。
 
 中间件表必须由调用方传进来。运行时不导入虚拟模块：虚拟模块导入中间件文件，中间件文件通常又导入运行时（`defineMiddleware`，或者自己的 store），uni-app 会把这两头分到互相 `require` 的 chunk 里。构建报 `Circular chunk`，小程序产物里的 `middleware/*.js` 还会在 `common/vendor.js` 定义导出之前调用它。
 
@@ -269,6 +345,8 @@ type MiddlewareReturn
 
 [vite-plugin-uni-pages](https://github.com/uni-helper/vite-plugin-uni-pages) 扫描页面后生成 `pages.json`，本插件读的是生成后的文件，所以两者要一起用。建议把 `UniPages()` 写在 `UniMiddleware()` 前面，让插件读 `pages.json` 时文件已经生成：
 
+uni-app x 项目使用相同的配置方式。`vite-plugin-uni-pages` 在项目根目录生成 `pages.json`，并支持 `.uvue` 页面里的 `definePage`。本插件在 uni-app x 项目中自动读取根目录的 `pages.json`。
+
 ```ts
 // vite.config.ts
 import Uni from '@dcloudio/vite-plugin-uni'
@@ -315,11 +393,11 @@ uni-pages 0.4 起移除了 `<route>` 自定义块，写在那里的字段进不�
 ## 工作方式
 
 - 构建期
-  1. 扫描 `middlewareDir`，按文件路径推导中间件名，规则见[中间件名](#中间件名)。
+  1. 扫描 `middlewareDir` 里的 `.js` 和 `.ts` 文件，按文件路径推导中间件名。规则见[中间件名](#中间件名)。插件不扫描 `.uts` 和 `.d.ts` 文件。
   2. 读取 `pages.json`，把顶层 `middleware`、`pages[].middleware` 和 `subPackages[].pages[].middleware` 里的名字换成扫描到的函数。子包页面先用 `root` 和页面 `path` 拼成完整路由。名字不存在时构建失败。
   3. 生成虚拟模块 `virtual:uni-middleware`。开发时改中间件或 pages.json 会触发整页刷新。
 - 运行期
-  1. `main.ts` 先导入虚拟模块，把中间件表交给 `createNavigationGuardPlugin(middlewares)`，再用 `app.use()` 注册拦截器和 `onShow` 兜底。
+  1. `main.ts` 先导入虚拟模块，把中间件表交给 `createNavigationGuardPlugin(middlewares)`，再用 `app.use()` 注册拦截器。经典 uni-app 用 `onShow` mixin 执行页面兜底。uni-app x 用 `uni.onBeforeAppRoute` 和 `uni.onAppRoute` 执行页面兜底。
   2. 导航时按「全局 → 页面」执行中间件，第一个不放行的结果决定后续。
   3. 中间件放行就按原参数继续，返回跳转就改道，返回 `false` 就取消或回退。
 

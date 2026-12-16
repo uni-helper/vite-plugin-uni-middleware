@@ -15,17 +15,22 @@
 │   ├── index.ts          # Vite 插件入口：选项解析、虚拟模块、HMR
 │   ├── context.ts        # 扫描结果与 pages.json 组装成虚拟模块代码
 │   ├── scan.ts           # 扫描 middlewareDir，推导中间件名
+│   ├── uni-app-x.ts      # uni-app x 项目识别与默认目录
 │   ├── types.ts          # 插件选项与中间件元数据类型
 │   ├── constant.ts       # 虚拟模块 ID
 │   └── runtime/          # 运行时
 │       ├── index.ts      # createNavigationGuardPlugin、defineMiddleware
-│       ├── guard.ts      # 拦截器与 onShow 兜底的具体逻辑，不依赖虚拟模块
+│       ├── guard.ts      # 拦截器与页面显示兜底的具体逻辑，不依赖虚拟模块
 │       └── types.ts      # RouteLocation、Middleware 等公开类型
 ├── test/                 # vitest 用例
 │   ├── guard.test.ts     # 运行时守卫，用手写的假 uni 运行时驱动
-│   ├── runtime.test.ts   # createNavigationGuardPlugin 的参数校验
-│   ├── scan.test.ts      # 中间件名推导与重名警告
+│   ├── runtime.test.ts   # createNavigationGuardPlugin 的参数校验与兜底注册
+│   ├── scan.test.ts      # 中间件名推导、重名警告与合法 import 标识符
 │   ├── context.test.ts   # 虚拟模块生成、中间件顺序、子包页面中间件、pages.json 解析失败
+│   ├── index.test.ts     # HMR 路径匹配
+│   ├── uni-app-x.test.ts # uni-app x 默认目录、显式选项、文件过滤
+│   ├── helpers/          # 测试共用辅助代码
+│   │   └── fake-uni.ts   # 假的 uni 运行时与拦截器队列
 │   └── fixtures/         # 扫描用的小目录，不会被 import
 ├── playground/           # 示例 uni-app 应用(workspace 成员，用于本地调试)
 ├── .github/workflows/    # CI
@@ -80,9 +85,9 @@ pnpm vitest run -t "redirect"        # 按用例名筛选
 
 ## 代码架构
 
-1. `VitePluginUniMiddleware` 解析选项，创建 `Context`。
-2. 虚拟模块被请求时，`Context` 扫描中间件、读取 pages.json，拼出 `middlewares` 映射。
-3. `main.ts` 把这份映射传给 `createNavigationGuardPlugin`，守卫给四个导航 API 加拦截器，并混入页面 `onShow`。
+1. `VitePluginUniMiddleware` 解析选项，创建 `Context`。uni-app x 项目使用项目根目录的默认路径。
+2. 虚拟模块被请求时，`Context` 扫描 `.js` 和 `.ts` 中间件，读取 pages.json，拼出 `middlewares` 映射。
+3. `main.ts` 把这份映射传给 `createNavigationGuardPlugin`。守卫给四个导航 API 加拦截器。经典 uni-app 用 `onShow` mixin 执行页面兜底。uni-app x 用 `uni.onBeforeAppRoute` 和 `uni.onAppRoute` 执行页面兜底。
 4. 守卫按「全局 → 页面」执行中间件，第一个不放行的结果决定是改道、取消还是继续。
 
 ## 提交规范
