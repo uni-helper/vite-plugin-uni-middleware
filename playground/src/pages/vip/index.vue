@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 先要求登录(auth)，再要求会员(vip)
+// Require login (auth) first, then VIP membership (vip).
 definePage({
   middleware: ['auth', 'vip'],
 })

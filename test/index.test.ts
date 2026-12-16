@@ -13,7 +13,7 @@ function attachPlugin(options: UserOptions) {
   const invalidateModule = vi.fn()
   const send = vi.fn()
   const module = { id: 'virtual:uni-middleware' }
-  // SAFETY: 测试只提供 configureServer 用到的 watcher、moduleGraph 和 ws
+  // SAFETY: The test provides only watcher, moduleGraph, and ws for configureServer.
   const configureServer = plugin.configureServer as unknown as (server: unknown) => void
   configureServer({
     watcher: {

@@ -21,7 +21,7 @@ export class Context {
   pagesJson: {
     middleware?: string[]
     pages?: PagesJsonPage[]
-    /** uni-app 同时接受 `subPackages` 和 `subpackages` 两种写法 */
+    /** uni-app accepts both `subPackages` and `subpackages`. */
     subPackages?: PagesJsonSubPackage[]
     subpackages?: PagesJsonSubPackage[]
   } = {}
@@ -39,7 +39,8 @@ export class Context {
         encoding: 'utf-8',
       },
     )
-    // pages.json 有语法错误时 jsonc-parser 会返回残缺结果，页面级中间件会静默失效，所以这里直接报错
+    // jsonc-parser returns partial output when pages.json has a syntax error.
+    // Page middlewares would fail silently. Throw the error here.
     const errors: ParseError[] = []
     this.pagesJson = parse(pagesJsonRaw, errors) ?? {}
     if (errors.length > 0) {
@@ -74,7 +75,8 @@ export class Context {
   }
 
   get pagesMiddlewares(): { value: Middleware[], key: string }[] {
-    // 子包页面路由是 root 加页面 path。该路由与 getCurrentPages() 返回的 route 相同。
+    // A subpackage page route is the root plus the page path.
+    // This route matches the route from `getCurrentPages()`.
     const subPackages = this.pagesJson.subPackages ?? this.pagesJson.subpackages ?? []
     const pages = [
       ...(this.pagesJson.pages ?? []),
@@ -96,10 +98,11 @@ export class Context {
   }
 
   /**
-   * pages.json 里写的顺序就是执行顺序；同一个名字写了两遍也只跑一次。
+   * Run middlewares in the order that pages.json lists them.
+   * If a name occurs more than once, run it only once.
    *
-   * 名字写错时直接抛错：跳过这一条会让中间件静默失效，静态资源、接口
-   * 鉴权这些依赖中间件的地方很难发现。
+   * Throw an error when a name is unknown.
+   * If the plugin skipped an unknown name, auth middlewares could fail silently.
    */
   findMiddlewaresByMiddlewareNameList(names: string[] = [], where = 'pages.json'): Middleware[] {
     return [...new Set(names)].flatMap((name) => {

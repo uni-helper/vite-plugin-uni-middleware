@@ -8,7 +8,9 @@ const VALID_IDENTIFIER = /^[A-Z_$][\w$]*$/i
 
 export async function scanMiddlewares(options: ResolvedOptions): Promise<Middleware[]> {
   const middlewares: Middleware[] = []
-  // .uts 是 UTS 脚本，.d.ts 只有类型没有运行时导出，两者都不能作为中间件加载。
+  // .uts files are UTS scripts.
+  // .d.ts files contain types only and have no runtime export.
+  // The plugin cannot load either file type as a middleware.
   const files = await glob('**/*.{js,ts}', {
     ignore: ['node_modules', '.git', '**/__*__/*', '**/*.d.ts'],
     onlyFiles: true,
@@ -41,7 +43,8 @@ export async function scanMiddlewares(options: ResolvedOptions): Promise<Middlew
     const rawValue = pascalCase(middlewareName).replace(/["']/g, '')
     const name = camelCase(rawValue)
     let value = rawValue
-    // 文件名可能以数字开头或带符号，不能直接作为 import 绑定名
+    // A file name can start with a digit or contain symbols.
+    // Use a fallback when the name is not a valid import binding.
     if (!VALID_IDENTIFIER.test(value)) {
       let index = middlewares.length + 1
       do {

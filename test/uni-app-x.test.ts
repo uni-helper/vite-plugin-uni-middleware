@@ -13,9 +13,9 @@ afterEach(() => {
 })
 
 async function loadVirtualModule(plugin: Plugin): Promise<string> {
-  // SAFETY: 测试直接调用插件的 resolveId 和 load 钩子，不提供 Vite 插件上下文
+  // SAFETY: The test calls the plugin resolveId and load hooks directly and provides no Vite plugin context.
   const resolveId = plugin.resolveId as unknown as (id: string) => Promise<string | undefined>
-  // SAFETY: 同上，load 钩子不读取 this
+  // SAFETY: Same as above. The load hook does not read this.
   const load = plugin.load as unknown as (id: string) => Promise<string>
   const id = await resolveId.call({}, 'virtual:uni-middleware')
 

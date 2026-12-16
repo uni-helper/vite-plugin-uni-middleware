@@ -1,8 +1,9 @@
 import type { Middleware, MiddlewareReturn, NavigateMethod, RouteLocation } from './types'
 
 /**
- * 运行时用到的 uni API 子集。抽成接口是为了在测试里换成假实现，
- * 也避免直接依赖全局 `uni` 的庞大类型。
+ * Subset of uni APIs that the runtime uses.
+ * Tests can replace these APIs with a fake implementation.
+ * This interface also avoids direct dependency on the full global `uni` type.
  */
 export interface GuardUni {
   addInterceptor: (method: string, hook: { invoke: (args: NavigationArgs) => unknown }) => void
@@ -21,22 +22,22 @@ export interface NavigationArgs {
   [key: string]: unknown
 }
 
-/** uni-app-x 应用路由事件用到的字段 */
+/** Fields used by uni-app-x application route events. */
 export interface GuardRouteEvent {
   path: string
   query?: Record<string, unknown>
   routeEventId?: string
 }
 
-/** 页面栈里的页面，只取拦截需要用到的字段 */
+/** Page in the page stack. The guard reads only the fields that it needs. */
 export interface GuardPage {
   route: string
-  /** uni-app-x 的 UniPage 用 options 提供页面查询参数 */
+  /** uni-app-x UniPage uses `options` for page query parameters. */
   options?: Record<string, unknown>
   $page?: { fullPath?: string }
 }
 
-/** 虚拟模块 `virtual:uni-middleware` 导出的形状 */
+/** Shape of the `virtual:uni-middleware` module exports. */
 export interface MiddlewareMap {
   global?: Middleware[]
   [route: string]: Middleware[] | undefined
@@ -44,21 +45,21 @@ export interface MiddlewareMap {
 
 export interface GuardOptions {
   uni: GuardUni
-  /** 读取页面栈，等价于 `getCurrentPages()` */
+  /** Read the page stack. This matches `getCurrentPages()`. */
   getPages: () => GuardPage[]
-  /** 全局与页面级中间件，key 为页面 route */
+  /** Global and page middlewares. Each key is a page route. */
   middlewares: MiddlewareMap
   reportError?: (error: unknown) => void
 }
 
 export interface Guard {
-  /** 注册四个导航 API 的拦截器 */
+  /** Register interceptors for the four navigation APIs. */
   install: () => void
-  /** 在页面 `onShow` 里调用，兜住拦截器看不到的入口 */
+  /** Call this from page `onShow`. Cover entries that interceptors do not see. */
   handlePageShow: () => void
-  /** 在 `uni.onBeforeAppRoute` 里调用，记录拦截器放行的导航 */
+  /** Call this from `uni.onBeforeAppRoute`. Record a navigation that an interceptor allowed. */
   handleBeforeAppRoute: (event: GuardRouteEvent) => void
-  /** 在 `uni.onAppRoute` 里调用，处理拦截器没覆盖到的入口 */
+  /** Call this from `uni.onAppRoute`. Handle entries that interceptors do not cover. */
   handleAppRoute: (event: GuardRouteEvent) => void
 }
 
@@ -67,8 +68,11 @@ type Action
     | { type: 'navigate', method: NavigateMethod, url: string, options: Record<string, unknown> }
 
 /**
- * 同步跑完时给出 `action`；中间件返回 Promise 时给出 `promise`，等结果出来再决定怎么导航。
- * 这样同步中间件保持“平台原样执行”，异步中间件也不会被调用两次。
+ * A synchronous run returns `action`.
+ * If a middleware returns a Promise, the run returns `promise`.
+ * The guard selects the navigation after the Promise settles.
+ * Synchronous middlewares keep the original platform navigation.
+ * Asynchronous middlewares run only once.
  */
 type Evaluation = { action: Action | undefined } | { promise: Promise<Action | undefined> }
 
@@ -79,23 +83,30 @@ interface AllowedNavigation {
 }
 
 /**
- * 创建导航守卫。拦截器负责在跳转前判定，`onShow` 兜住拦截器看不到的入口
- * (TabBar 点击、冷启动、H5 直接改地址)。
+ * Create a navigation guard.
+ * Interceptors check middleware before navigation.
+ * The `onShow` fallback covers entries that do not use the four navigation APIs,
+ * such as TabBar clicks, cold start, and direct H5 URL changes.
  */
 export function createGuard(options: GuardOptions): Guard {
   const { uni, getPages, middlewares } = options
   const reportError = options.reportError ?? ((error: unknown) => console.error('[vite-plugin-uni-middleware]', error))
 
-  // 守卫自己发起的导航会再次进入拦截器，用 bypass 放行，否则会递归
+  // Navigation from the guard enters the interceptors again.
+  // Use `bypass` to allow it and prevent recursion.
   let bypass = false
-  // 拦截器已放行、页面还没显示出来的 route。可能有多次导航同时等待页面显示。
+  // Routes that an interceptor allowed but that have not shown yet.
+  // More than one navigation can wait for page display at the same time.
   const allowedNavigations: AllowedNavigation[] = []
-  // uni-app-x 的 onAppRoute 晚于页面 onShow。页面 onShow 里再导航会消费
-  // allowedNavigations，所以这里按路由事件 ID 留住已放行的导航。
+  // In uni-app-x, `onAppRoute` runs after page `onShow`.
+  // A navigation from `onShow` can consume an entry in `allowedNavigations`.
+  // Keep allowed events by route event ID to prevent a duplicate middleware run.
   const allowedRouteEvents = new Set<string>()
-  // 最近显示过的页面。同一页面再次 onShow(如从后台切回)时不重复执行
+  // Last displayed route.
+  // Skip a repeated onShow for this route, for example when the app returns to the foreground.
   let shownRoute: string | undefined
-  // 兜底路径已经离开的页面，用来拦住 A→B→A 这种互相重定向
+  // Pages left on the fallback path.
+  // Use this list to stop redirect loops such as A→B→A.
   const redirectChain: string[] = []
 
   function toLocation(page: GuardPage): RouteLocation {
@@ -139,7 +150,7 @@ export function createGuard(options: GuardOptions): Guard {
         result = middleware(to, from)
       }
       catch (error) {
-        // 中间件报错就继续，一个坏中间件不该把用户困在原地；错误照样上报
+        // Report the error and continue. One broken middleware must not trap the user.
         reportError(error)
         continue
       }
@@ -184,7 +195,7 @@ export function createGuard(options: GuardOptions): Guard {
     return undefined
   }
 
-  /** 执行中间件给出的跳转。`args` 存在时把调用方回调带过去，让调用方的 Promise 能正常结束 */
+  /** Run the navigation selected by a middleware. If `args` is set, forward caller callbacks so caller promises settle. */
   function apply(action: Action, args?: NavigationArgs): void {
     if (action.type === 'block')
       return
@@ -204,7 +215,7 @@ export function createGuard(options: GuardOptions): Guard {
     }
   }
 
-  /** 按调用方原本的方式重新发起导航(用于异步中间件放行的情况) */
+  /** Repeat the original navigation call after an async middleware allows it. */
   function replay(method: NavigateMethod, args: NavigationArgs): void {
     bypass = true
     try {
@@ -224,7 +235,8 @@ export function createGuard(options: GuardOptions): Guard {
   }
 
   function markAllowed(method: NavigateMethod, route: string): AllowedNavigation | undefined {
-    // switchTab 切到当前 tab 页时不会触发页面显示，记录标记会留到下一次进入该页
+    // `switchTab` to the current page does not show the page again.
+    // Do not keep an allow entry for it, or the next entry to this page skips middleware.
     if (method === 'switchTab' && lastPageLocation()?.route === route)
       return undefined
     const entry: AllowedNavigation = { route }
@@ -239,8 +251,8 @@ export function createGuard(options: GuardOptions): Guard {
   }
 
   /**
-   * 平台导航失败时清掉“已放行”标记。否则下一次不经拦截器的入口
-   * (TabBar 点击、冷启动)进入同一个 route 时会跳过中间件。
+   * Remove the allow entry when the platform rejects the navigation.
+   * If the guard kept the entry, a later fallback entry to the same route could skip middleware, for example from a TabBar click or a cold start.
    */
   function clearAllowedOnFail(args: NavigationArgs, allowed: AllowedNavigation | undefined): void {
     if (!allowed)
@@ -271,7 +283,8 @@ export function createGuard(options: GuardOptions): Guard {
     const evaluation = evaluate(to, lastPageLocation())
 
     if ('promise' in evaluation) {
-      // 同步拿不到结论：先取消这次导航(返回 false)，等中间件给出结果后自己发起
+      // The guard cannot get a result synchronously.
+      // Cancel this navigation with `false`, then run it again after the middleware settles.
       void evaluation.promise.then((action) => {
         if (action)
           apply(action, args)
@@ -282,7 +295,7 @@ export function createGuard(options: GuardOptions): Guard {
     }
 
     if (!evaluation.action) {
-      // 同步放行，交给平台按原样执行
+      // The middleware allows the navigation. Let the platform run it.
       const allowed = markAllowed(method, to.route)
       clearAllowedOnFail(args, allowed)
       return args
@@ -305,7 +318,7 @@ export function createGuard(options: GuardOptions): Guard {
         reportError(new Error(`middleware returned false on ${route}, but it is the first page in the stack, so there is nothing to go back to; return a redirect url instead`))
         return
       }
-      // 离开当前页面后，它再次显示时要重新检查
+      // Recheck the page when it shows again after the user leaves it.
       shownRoute = undefined
       bypass = true
       try {
@@ -322,7 +335,8 @@ export function createGuard(options: GuardOptions): Guard {
       return
     }
     redirectChain.push(route)
-    // 目标页面被 navigateTo 打开时，原页面还留在栈里；用户返回后要重新检查
+    // `navigateTo` keeps the old page in the stack.
+    // Recheck the old page when the user returns to it.
     shownRoute = undefined
     apply(action)
   }
@@ -344,8 +358,9 @@ export function createGuard(options: GuardOptions): Guard {
   }
 
   /**
-   * 页面显示后的兜底检查。拦截器没覆盖到的入口在这里判定，
-   * 拦截器已放行和同一页面重复显示的则直接跳过。
+   * Run the fallback check after page display.
+   * Use this path for entries that interceptors do not cover.
+   * Skip allowed routes and repeated display of the same route.
    */
   function handlePageShow(): void {
     const pages = getPages()
@@ -392,7 +407,7 @@ export function createGuard(options: GuardOptions): Guard {
     )
   }
 
-  /** 注册四个导航 API 的拦截器；重复调用会重复注册，插件只调用一次 */
+  /** Register interceptors for the four navigation APIs. A second call registers again. The plugin installs the guard once. */
   function install(): void {
     for (const method of NAVIGATE_METHODS)
       uni.addInterceptor(method, { invoke: args => intercept(method, args) })
@@ -406,7 +421,8 @@ function isPromise(value: unknown): value is Promise<MiddlewareReturn> {
 }
 
 /**
- * uni-app-x 的 UniPage 没有 `$page.fullPath`。这里用 `route` 和 `options` 拼出完整地址。
+ * uni-app-x UniPage has no `$page.fullPath`.
+ * Build the full URL from `route` and `options`.
  */
 function fullPathFromOptions(route: string, options: Record<string, unknown> | undefined): string {
   const query = Object.entries(options ?? {})

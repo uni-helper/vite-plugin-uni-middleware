@@ -20,7 +20,8 @@ export function VitePluginUniMiddleware(userOptions: UserOptions = {}): Plugin {
   return {
     name: 'vite-plugin-uni-middleware',
     configureServer({ watcher, moduleGraph, ws }) {
-      // 与 context 用同一个根目录，否则 config.root 和 programRoot 不同时监听不到正确的文件
+      // Use the same root as the context.
+      // If config.root and programRoot differ, the watcher cannot find the correct files.
       const pagesJsonPath = normalizePath(
         resolve(options.programRoot, options.pagesJsonPath),
       )

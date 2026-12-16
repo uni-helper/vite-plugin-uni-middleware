@@ -19,13 +19,15 @@ interface FakeUni {
 }
 
 /**
- * 假的 uni 运行时。拦截器语义照 `@dcloudio/uni-h5` 的 `queue` 实现：
- * `invoke` 返回 `false` 取消导航，返回其它值继续用原参数调用。
+ * Fake uni runtime.
+ * Interceptor semantics follow the `queue` implementation in `@dcloudio/uni-h5`.
+ * If `invoke` returns `false`, cancel the navigation.
+ * If `invoke` returns another value, continue with the original arguments.
  */
 export function createFakeUni(options: { routeEvents?: boolean } = {}): FakeUni {
   const interceptors = new Map<string, Array<(args: NavigationArgs) => unknown>>()
   const calls: NavigationCall[] = []
-  // 平台拒绝的地址(页面不存在、页面栈满等)，用来模拟导航失败
+  // URLs that the platform rejects (missing page or full stack). Use these URLs to simulate failed navigation.
   const failingUrls = new Set<string>()
   const beforeRouteCallbacks: Array<(event: GuardRouteEvent) => void> = []
   const routeCallbacks: Array<(event: GuardRouteEvent) => void> = []

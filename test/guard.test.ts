@@ -311,7 +311,7 @@ it('does not repeat an allowed page when its onShow starts another navigation', 
 
   uni.navigateTo({ url: '/pages/vip/index' })
   guard.handleBeforeAppRoute({ path: 'pages/vip/index', routeEventId: 'route-1' })
-  // 页面 onShow 里又发起一次导航，前一次放行的事件还没等到 onAppRoute
+  // Page onShow starts another navigation before the allowed event reaches onAppRoute.
   uni.navigateTo({ url: '/pages/next/index' })
   guard.handleAppRoute({ path: 'pages/vip/index', routeEventId: 'route-1' })
 
@@ -385,12 +385,14 @@ it('re-checks a route whose first navigation the platform rejected', () => {
     'pages/vip/index': [() => store.isLogin ? undefined : '/pages/login/index'],
   }, stack)
 
-  // 中间件放行，但平台拒绝了这次导航(页面栈满、地址不存在)，页面并没有打开
+  // The middleware allows the navigation, but the platform rejects it (stack full or invalid URL).
+  // The page does not open.
   failingUrls.add('/pages/vip/index')
   uni.navigateTo({ url: '/pages/vip/index' })
   expect(calls).toHaveLength(0)
 
-  // 用户退出登录后改从 TabBar 进入同一个页面，拦截器不会执行
+  // The user logs out and enters the same page from the TabBar.
+  // The interceptor does not run.
   store.isLogin = false
   stack.push(createPage('pages/vip/index'))
   guard.handlePageShow()
@@ -407,7 +409,8 @@ it('re-checks a page after the guard redirected away from it', () => {
   guard.handlePageShow()
   expect(calls.map(call => call.method)).toEqual(['navigateTo'])
 
-  // navigateTo 之后原页面还在栈里，用户按返回又回到它
+  // The old page stays in the stack after navigateTo.
+  // The user goes back to it.
   stack.splice(0, stack.length, createPage('pages/vip/index'))
   guard.handlePageShow()
 

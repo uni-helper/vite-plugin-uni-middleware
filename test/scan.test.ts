@@ -12,7 +12,7 @@ function options(middlewareDir: string): ResolvedOptions {
 it('derives middleware names from the file path', async () => {
   const files = await scanMiddlewares(options('middleware'))
 
-  // README 的「中间件名」一节列的就是这组名字
+  // The middleware name examples in README use this name set.
   expect(files.map(file => file.name)).toEqual(['auth', 'blogPosts', 'global', 'userProfile', 'userList', 'vip'])
 })
 

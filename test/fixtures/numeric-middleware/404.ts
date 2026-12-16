@@ -1,2 +1,2 @@
-// 只给扫描用的空中间件
+// Empty middleware for scan tests.
 export default (): undefined => undefined

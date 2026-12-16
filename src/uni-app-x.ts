@@ -1,24 +1,24 @@
 import process from 'node:process'
 
 /**
- * 返回当前构建是否为 uni-app-x 项目。
- * 编译器在启动 Vite 前设置 `UNI_APP_X=true`。
+ * Return true if the current build is a uni-app-x project.
+ * The compiler sets `UNI_APP_X=true` before it starts Vite.
  */
 export function isUniAppXProject(): boolean {
   return process.env.UNI_APP_X === 'true'
 }
 
-/** 返回中间件目录的默认值。uni-app-x 使用项目根目录的 `middleware`。 */
+/** Return the default middleware directory. uni-app-x uses `middleware` in the project root. */
 export function defaultMiddlewareDir(): string {
   return isUniAppXProject() ? 'middleware' : 'src/middleware'
 }
 
-/** 返回 pages.json 路径的默认值。uni-app-x 使用项目根目录的 `pages.json`。 */
+/** Return the default pages.json path. uni-app-x uses `pages.json` in the project root. */
 export function defaultPagesJsonPath(): string {
   return isUniAppXProject() ? 'pages.json' : 'src/pages.json'
 }
 
-/** 返回程序根目录的默认值。uni-app-x 优先使用编译器设置的 `UNI_INPUT_DIR`。 */
+/** Return the default program root. uni-app-x uses `UNI_INPUT_DIR` when the variable is set. */
 export function defaultProgramRoot(): string {
   if (isUniAppXProject() && process.env.UNI_INPUT_DIR)
     return process.env.UNI_INPUT_DIR

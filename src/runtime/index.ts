@@ -5,35 +5,37 @@ import { createGuard } from './guard'
 
 export * from './types'
 
-/** 带应用路由事件的 uni 运行时。uni-app-x 提供 `onBeforeAppRoute` 和 `onAppRoute` */
+/** uni runtime with application route events. uni-app-x provides `onBeforeAppRoute` and `onAppRoute`. */
 type RouteAwareUni = GuardUni & {
   onBeforeAppRoute?: (callback: (event: GuardRouteEvent) => void) => void
   onAppRoute?: (callback: (event: GuardRouteEvent) => void) => void
 }
 
-/** 标记中间件函数，拿到 `to` / `from` 的类型提示 */
+/** Mark a middleware function and get type hints for `to` and `from`. */
 export function defineMiddleware(middleware: Middleware): Middleware {
   return middleware
 }
 
 /**
- * 创建导航守卫插件，在 `main.ts` 里 `app.use()` 注册。
+ * Create a navigation guard plugin. Register it with `app.use()` in `main.ts`.
  *
- * 拦截器在 `navigateTo`、`redirectTo`、`reLaunch`、`switchTab` 调用时先跑中间件，
- * 被拦下的导航不会发生。TabBar 点击、冷启动、H5 直接改地址不经过这四个 API，
- * 由页面 `onShow` 兜底检查。
+ * Before a call to `navigateTo`, `redirectTo`, `reLaunch`, or `switchTab`, the guard runs middleware first.
+ * A blocked navigation does not occur.
+ * TabBar clicks, cold start, and direct H5 URL changes do not use these four APIs.
+ * The page `onShow` fallback checks these entries.
  *
- * 中间件表由调用方传入，这里不 import `virtual:uni-middleware`。虚拟模块 import 中间件文件，
- * 中间件文件又 import 本模块，uni-app 会把两头打包成互相 require 的 chunk。
+ * The caller passes the middleware map. This module does not import `virtual:uni-middleware`.
+ * The virtual module imports middleware files, and middleware files can import this module.
+ * uni-app can pack both sides into chunks that require each other.
  *
- * uni-app-x 蒸汽模式不支持 `app.mixin()`。运行时检测到 `uni.onAppRoute` 时，
- * 守卫用 `uni.onBeforeAppRoute` 和 `uni.onAppRoute` 执行页面显示后的兜底检查。
- * 其他项目继续使用 `app.mixin()`。
+ * uni-app-x vapor mode does not support `app.mixin()`.
+ * If the runtime provides `uni.onAppRoute`, the guard uses `uni.onBeforeAppRoute` and `uni.onAppRoute` for the page fallback check.
+ * Other projects continue to use `app.mixin()`.
  *
- * @param middlewares `virtual:uni-middleware` 导出的中间件表
+ * @param middlewares Middleware map exported by `virtual:uni-middleware`.
  */
 export function createNavigationGuardPlugin(middlewares: MiddlewareMap): ObjectPlugin {
-  // 传错会让鉴权中间件静默失效，所以这里直接报错
+  // A missing map would make auth middlewares fail silently. Throw the error here.
   if (!middlewares) {
     throw new Error(
       '[vite-plugin-uni-middleware] createNavigationGuardPlugin() needs the middlewares from `virtual:uni-middleware`',
@@ -42,9 +44,9 @@ export function createNavigationGuardPlugin(middlewares: MiddlewareMap): ObjectP
 
   const runtimeUni = uni as unknown as RouteAwareUni
   const guard = createGuard({
-    // SAFETY: uni 每个 API 的参数类型各自定义，守卫只传 url 和三个回调，这是四个导航 API 的公共部分
+    // SAFETY: Each uni API declares its own parameter type. The guard passes url and three callbacks. These fields are common to the four navigation APIs.
     uni: runtimeUni,
-    // SAFETY: 守卫只读页面栈里的 route、options 和 $page.fullPath，这些字段各端都有，@dcloudio/types 没声明
+    // SAFETY: The guard reads only route, options, and $page.fullPath from the page stack. All platforms provide these fields. @dcloudio/types does not declare them.
     getPages: () => getCurrentPages() as unknown as GuardPage[],
     middlewares,
     reportError: (error: unknown) => console.error('[vite-plugin-uni-middleware]', error),
@@ -64,7 +66,7 @@ export function createNavigationGuardPlugin(middlewares: MiddlewareMap): ObjectP
         )
       }
       app.mixin({
-        // 页面 show 时才需要兜底；这里不关心页面实例，守卫自己读页面栈
+        // Run the fallback check when a page shows. The guard reads the page stack and does not use the page instance.
         onShow() {
           guard.handlePageShow()
         },

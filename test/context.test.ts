@@ -19,7 +19,8 @@ it('collects global and page middlewares into the virtual module', async () => {
 it('runs page middlewares in the order pages.json lists them', async () => {
   const code = await createContext('pages.json').virtualModule()
 
-  // 扫描顺序是 auth 在前，pages.json 里 vip 写在前面就得先跑 vip
+  // The scan order puts auth first.
+  // pages.json lists vip first, so vip must run first.
   expect(code).toContain('"pages/order/index": [Vip,Auth]')
 })
 

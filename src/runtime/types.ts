@@ -1,23 +1,24 @@
-/** 中间件拿到的页面地址 */
+/** Page location passed to a middleware. */
 export interface RouteLocation {
-  /** 页面路径，不带前导斜杠，例如 `pages/login/index`，与 `getCurrentPages()` 里的 `page.route` 一致 */
+  /** Page route without a leading slash, for example `pages/login/index`. It matches `page.route` from `getCurrentPages()`. */
   route: string
   /**
-   * 完整地址，带前导斜杠和查询串，例如 `/pages/login/index?from=home`。
-   * 兜底路径拿不到查询串时，这里只有 `/` 加 `route`。uni-app-x 用 UniPage 的 `options` 恢复查询串。
+   * Full URL with a leading slash and query string, for example `/pages/login/index?from=home`.
+   * If the fallback cannot read the query string, this field contains only `/${route}`.
+   * uni-app-x rebuilds the query string from UniPage `options` and the route event `query`.
    */
   url: string
 }
 
-/** 中间件可以指定使用的跳转 API */
+/** Navigation API that a middleware can select. */
 export type NavigateMethod = 'navigateTo' | 'redirectTo' | 'reLaunch' | 'switchTab'
 
 /**
- * 中间件返回值。
- * - `undefined` / `true`：放行
- * - `false`：取消本次导航；页面已经显示时(兜底路径)回退一页
- * - `string`：视为跳转地址，用 `uni.redirectTo` 跳转
- * - 对象：可指定跳转方式，`method` 默认 `redirectTo`
+ * Middleware return value.
+ * - `undefined` or `true`: allow the navigation.
+ * - `false`: cancel the navigation. On the fallback path, move back one page.
+ * - `string`: redirect to the URL with `uni.redirectTo`.
+ * - object: select the navigation API. `method` defaults to `redirectTo`.
  */
 export type MiddlewareReturn
   = | void

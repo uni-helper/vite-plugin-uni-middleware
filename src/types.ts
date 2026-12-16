@@ -1,14 +1,14 @@
 export interface Options {
   /**
-   * @default "src/middleware"（uni-app-x 为 "middleware"）
+   * @default "src/middleware" (uni-app-x uses "middleware")
    */
   middlewareDir: string
   /**
-   * @default "src/pages.json"（uni-app-x 为 "pages.json"）
+   * @default "src/pages.json" (uni-app-x uses "pages.json")
    */
   pagesJsonPath: string
   /**
-   * @default process.cwd()（uni-app-x 优先 UNI_INPUT_DIR）
+   * @default process.cwd() (uni-app-x uses "UNI_INPUT_DIR" when it is set)
    */
   programRoot: string
 }
@@ -20,11 +20,11 @@ export interface ResolvedOptions extends Options {}
 export interface Middleware {
   path: string
   /**
-   * found name
+   * Middleware name in pages.json.
    */
   name: string
   /**
-   * import name
+   * Import binding name in the virtual module.
    */
   value: string
 }
