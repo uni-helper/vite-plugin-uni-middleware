@@ -50,6 +50,9 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
+      - name: Typecheck Playground
+        run: pnpm -C playground run typecheck
+
       - name: Build Playground h5
         run: pnpm run build:play:h5
 
