@@ -1,6 +1,6 @@
 import type { ObjectPlugin } from 'vue'
-import type { GuardPage, GuardRouteEvent, GuardUni, MiddlewareMap } from './guard'
-import type { Middleware } from './types'
+import type { GuardPage, GuardRouteEvent, GuardUni } from './guard'
+import type { Middleware, MiddlewareMap } from './types'
 import { createGuard } from './guard'
 
 export * from './types'
@@ -29,7 +29,7 @@ export function defineMiddleware(middleware: Middleware): Middleware {
  * uni-app can pack both sides into chunks that require each other.
  *
  * uni-app-x vapor mode does not support `app.mixin()`.
- * If the runtime provides `uni.onAppRoute`, the guard uses `uni.onBeforeAppRoute` and `uni.onAppRoute` for the page fallback check.
+ * If the runtime provides both `uni.onBeforeAppRoute` and `uni.onAppRoute`, the guard uses those events for the page fallback check.
  * Other projects continue to use `app.mixin()`.
  *
  * @param middlewares Middleware map exported by `virtual:uni-middleware`.
@@ -55,14 +55,14 @@ export function createNavigationGuardPlugin(middlewares: MiddlewareMap): ObjectP
   return {
     install(app) {
       guard.install()
-      if (typeof runtimeUni.onAppRoute === 'function') {
-        runtimeUni.onBeforeAppRoute?.(event => guard.handleBeforeAppRoute(event))
+      if (typeof runtimeUni.onAppRoute === 'function' && typeof runtimeUni.onBeforeAppRoute === 'function') {
+        runtimeUni.onBeforeAppRoute(event => guard.handleBeforeAppRoute(event))
         runtimeUni.onAppRoute(event => guard.handleAppRoute(event))
         return
       }
       if (typeof app.mixin !== 'function') {
         throw new TypeError(
-          '[vite-plugin-uni-middleware] this runtime provides neither uni.onAppRoute nor app.mixin, so the page fallback cannot be installed; use HBuilderX 5.31 or later for uni-app-x',
+          '[vite-plugin-uni-middleware] this runtime provides neither uni.onBeforeAppRoute and uni.onAppRoute nor app.mixin, so the page fallback cannot be installed; use HBuilderX 5.31 or later for uni-app-x',
         )
       }
       app.mixin({

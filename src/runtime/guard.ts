@@ -1,4 +1,6 @@
-import type { Middleware, MiddlewareReturn, NavigateMethod, RouteLocation } from './types'
+import type { Middleware, MiddlewareMap, MiddlewareReturn, NavigateMethod, RouteLocation } from './types'
+
+export type { MiddlewareMap } from './types'
 
 /**
  * Subset of uni APIs that the runtime uses.
@@ -37,12 +39,6 @@ export interface GuardPage {
   $page?: { fullPath?: string }
 }
 
-/** Shape of the `virtual:uni-middleware` module exports. */
-export interface MiddlewareMap {
-  global?: Middleware[]
-  [route: string]: Middleware[] | undefined
-}
-
 export interface GuardOptions {
   uni: GuardUni
   /** Read the page stack. This matches `getCurrentPages()`. */
@@ -63,9 +59,9 @@ export interface Guard {
   handleAppRoute: (event: GuardRouteEvent) => void
 }
 
-type Action
-  = | { type: 'block' }
-    | { type: 'navigate', method: NavigateMethod, url: string, options: Record<string, unknown> }
+type Action =
+  | { type: 'block' }
+  | { type: 'navigate', method: NavigateMethod, url: string, options: Record<string, unknown> }
 
 /**
  * A synchronous run returns `action`.
@@ -76,7 +72,12 @@ type Action
  */
 type Evaluation = { action: Action | undefined } | { promise: Promise<Action | undefined> }
 
-const NAVIGATE_METHODS: NavigateMethod[] = ['navigateTo', 'redirectTo', 'reLaunch', 'switchTab']
+const NAVIGATE_METHODS: NavigateMethod[] = [
+  'navigateTo',
+  'redirectTo',
+  'reLaunch',
+  'switchTab',
+]
 
 interface AllowedNavigation {
   route: string
@@ -106,23 +107,50 @@ export function createGuard(options: GuardOptions): Guard {
   // Skip a repeated onShow for this route, for example when the app returns to the foreground.
   let shownRoute: string | undefined
   // Pages left on the fallback path.
-  // Use this list to stop redirect loops such as A→B→A.
+  // Use this list to stop self-redirects (A→A) and multi-page loops (A→B→A).
   const redirectChain: string[] = []
 
   function toLocation(page: GuardPage): RouteLocation {
+    const route = normalizeRoute(page.route)
     return {
-      route: page.route,
-      url: page.$page?.fullPath || fullPathFromOptions(page.route, page.options),
+      route,
+      url: page.$page?.fullPath || fullPathFromOptions(route, page.options),
     }
   }
 
-  function locationOfUrl(url: string): RouteLocation | undefined {
-    const route = url.split('?')[0].replace(/^\/+/, '')
-    return route ? { route, url } : undefined
+  // Remove query and hash parts. Resolve relative paths against the current page directory.
+  function locationOfUrl(url: string, fromRoute?: string): RouteLocation | undefined {
+    const suffixIndex = url.search(/[?#]/)
+    const rawPath = suffixIndex === -1
+      ? url
+      : url.slice(0, suffixIndex)
+    const suffix = suffixIndex === -1
+      ? ''
+      : url.slice(suffixIndex)
+    const segments = rawPath.startsWith('/')
+      ? []
+      : fromRoute
+        ? normalizeRoute(fromRoute).split('/').slice(0, -1).filter(Boolean)
+        : []
+    for (const part of rawPath.split('/')) {
+      if (!part || part === '.')
+        continue
+      if (part === '..')
+        segments.pop()
+      else
+        segments.push(part)
+    }
+    const route = segments.join('/')
+    return route
+      ? { route, url: `/${route}${suffix}` }
+      : undefined
   }
 
   function middlewaresFor(route: string): Middleware[] {
-    return [...(middlewares.global ?? []), ...(middlewares[route] ?? [])]
+    return [
+      ...(middlewares.global ?? []),
+      ...(middlewares[route] ?? []),
+    ]
   }
 
   function toAction(result: MiddlewareReturn | undefined): Action | undefined {
@@ -130,12 +158,24 @@ export function createGuard(options: GuardOptions): Guard {
       return undefined
     if (result === false)
       return { type: 'block' }
-    if (typeof result === 'string')
-      return { type: 'navigate', method: 'redirectTo', url: result, options: {} }
+    if (typeof result === 'string') {
+      return {
+        type: 'navigate',
+        method: 'redirectTo',
+        url: result,
+        options: {},
+      }
+    }
     if (result !== null && typeof result === 'object' && typeof result.url === 'string') {
       const method = result.method ?? 'redirectTo'
-      if (NAVIGATE_METHODS.includes(method))
-        return { type: 'navigate', method, url: result.url, options: result.options ?? {} }
+      if (NAVIGATE_METHODS.includes(method)) {
+        return {
+          type: 'navigate',
+          method,
+          url: result.url,
+          options: result.options ?? {},
+        }
+      }
     }
     reportError(new TypeError('[vite-plugin-uni-middleware] middleware returned an invalid value; return undefined, true, false, a url string, or { url, method?, options? }'))
     return undefined
@@ -154,8 +194,11 @@ export function createGuard(options: GuardOptions): Guard {
         reportError(error)
         continue
       }
-      if (isPromise(result))
-        return { promise: continueAsync(list, index, result, to, from) }
+      if (isPromise(result)) {
+        return {
+          promise: continueAsync(list, index, result, to, from),
+        }
+      }
       const action = toAction(result)
       if (action)
         return { action }
@@ -195,16 +238,37 @@ export function createGuard(options: GuardOptions): Guard {
     return undefined
   }
 
-  /** Run the navigation selected by a middleware. If `args` is set, forward caller callbacks so caller promises settle. */
+  /**
+   * Run the navigation that a middleware selected.
+   * When `args` is set, keep callbacks from `action.options` and forward caller callbacks.
+   * When both provide a callback, run the option callback first and the caller callback second.
+   */
   function apply(action: Action, args?: NavigationArgs): void {
     if (action.type === 'block')
       return
 
     const call: NavigationArgs = { ...action.options, url: action.url }
     if (args) {
-      call.success = args.success
-      call.fail = args.fail
-      call.complete = args.complete
+      for (const name of ['success', 'fail', 'complete'] as const) {
+        const optionCb = typeof action.options[name] === 'function'
+          ? action.options[name] as (result: unknown) => void
+          : undefined
+        const callerCb = typeof args[name] === 'function'
+          ? args[name]
+          : undefined
+        if (optionCb && callerCb) {
+          call[name] = (result: unknown) => {
+            optionCb(result)
+            callerCb(result)
+          }
+        }
+        else if (callerCb) {
+          call[name] = callerCb
+        }
+        else if (optionCb) {
+          call[name] = optionCb
+        }
+      }
     }
     bypass = true
     try {
@@ -269,18 +333,23 @@ export function createGuard(options: GuardOptions): Guard {
   function lastPageLocation(): RouteLocation | undefined {
     const pages = getPages()
     const page = pages[pages.length - 1]
-    return page ? toLocation(page) : undefined
+    return page
+      ? toLocation(page)
+      : undefined
   }
 
   function intercept(method: NavigateMethod, args: NavigationArgs): NavigationArgs | false {
     if (bypass)
       return args
 
-    const to = typeof args?.url === 'string' ? locationOfUrl(args.url) : undefined
+    const from = lastPageLocation()
+    const to = typeof args?.url === 'string'
+      ? locationOfUrl(args.url, from?.route)
+      : undefined
     if (!to)
       return args
 
-    const evaluation = evaluate(to, lastPageLocation())
+    const evaluation = evaluate(to, from)
 
     if ('promise' in evaluation) {
       // The guard cannot get a result synchronously.
@@ -307,7 +376,7 @@ export function createGuard(options: GuardOptions): Guard {
 
   function settleShown(action: Action | undefined, route: string): void {
     const pages = getPages()
-    if (pages[pages.length - 1]?.route !== route)
+    if (normalizeRoute(pages[pages.length - 1]?.route ?? '') !== route)
       return
     if (!action) {
       redirectChain.length = 0
@@ -329,8 +398,8 @@ export function createGuard(options: GuardOptions): Guard {
       }
       return
     }
-    const target = locationOfUrl(action.url)?.route
-    if (target && redirectChain.includes(target)) {
+    const target = locationOfUrl(action.url, route)?.route
+    if (target && (target === route || redirectChain.includes(target))) {
       reportError(new Error(`middlewares redirect between ${route} and ${target} in a loop, stopped`))
       return
     }
@@ -368,13 +437,21 @@ export function createGuard(options: GuardOptions): Guard {
     if (!page)
       return
 
-    const wasAllowed = takeAllowedNavigation(page.route) !== undefined
+    const route = normalizeRoute(page.route)
+    const wasAllowed = takeAllowedNavigation(route) !== undefined
     const previous = pages[pages.length - 2]
-    evaluateShownPage(page.route, toLocation(page), previous ? toLocation(previous) : undefined, wasAllowed)
+    evaluateShownPage(route, toLocation(page), previous
+      ? toLocation(previous)
+      : undefined, wasAllowed)
   }
 
   function handleBeforeAppRoute(event: GuardRouteEvent): void {
-    const allowed = takeAllowedNavigation(event.path)
+    if (typeof event?.path !== 'string')
+      return
+    const route = normalizeRoute(event.path)
+    if (!route)
+      return
+    const allowed = takeAllowedNavigation(route)
     if (!allowed)
       return
     if (event.routeEventId)
@@ -385,39 +462,62 @@ export function createGuard(options: GuardOptions): Guard {
 
   function findPreviousPage(route: string, pages: GuardPage[]): GuardPage | undefined {
     for (let index = pages.length - 1; index >= 0; index--) {
-      if (pages[index].route === route)
+      if (normalizeRoute(pages[index].route) === route)
         return pages[index - 1]
     }
     return pages[pages.length - 2]
   }
 
   function handleAppRoute(event: GuardRouteEvent): void {
+    if (typeof event?.path !== 'string')
+      return
+    const route = normalizeRoute(event.path)
+    if (!route)
+      return
     if (event.routeEventId && allowedRouteEvents.delete(event.routeEventId)) {
       redirectChain.length = 0
-      shownRoute = event.path
+      shownRoute = route
       return
     }
-    const wasAllowed = takeAllowedNavigation(event.path) !== undefined
-    const previous = findPreviousPage(event.path, getPages())
+    const wasAllowed = takeAllowedNavigation(route) !== undefined
+    const previous = findPreviousPage(route, getPages())
     evaluateShownPage(
-      event.path,
-      { route: event.path, url: fullPathFromOptions(event.path, event.query) },
-      previous ? toLocation(previous) : undefined,
+      route,
+      {
+        route,
+        url: fullPathFromOptions(route, event.query),
+      },
+      previous
+        ? toLocation(previous)
+        : undefined,
       wasAllowed,
     )
   }
 
   /** Register interceptors for the four navigation APIs. A second call registers again. The plugin installs the guard once. */
   function install(): void {
-    for (const method of NAVIGATE_METHODS)
-      uni.addInterceptor(method, { invoke: args => intercept(method, args) })
+    for (const method of NAVIGATE_METHODS) {
+      uni.addInterceptor(method, {
+        invoke: args => intercept(method, args),
+      })
+    }
   }
 
-  return { handlePageShow, handleBeforeAppRoute, handleAppRoute, install }
+  return {
+    handlePageShow,
+    handleBeforeAppRoute,
+    handleAppRoute,
+    install,
+  }
 }
 
 function isPromise(value: unknown): value is Promise<MiddlewareReturn> {
   return typeof (value as PromiseLike<unknown> | undefined)?.then === 'function'
+}
+
+// Remove leading slashes so route keys match `getCurrentPages()`.
+function normalizeRoute(route: string): string {
+  return route.replace(/^\/+/, '')
 }
 
 /**
@@ -425,9 +525,12 @@ function isPromise(value: unknown): value is Promise<MiddlewareReturn> {
  * Build the full URL from `route` and `options`.
  */
 function fullPathFromOptions(route: string, options: Record<string, unknown> | undefined): string {
+  const normalized = normalizeRoute(route)
   const query = Object.entries(options ?? {})
     .filter(([, value]) => value !== undefined && value !== null)
     .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
     .join('&')
-  return query ? `/${route}?${query}` : `/${route}`
+  return query
+    ? `/${normalized}?${query}`
+    : `/${normalized}`
 }

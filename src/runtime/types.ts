@@ -20,14 +20,20 @@ export type NavigateMethod = 'navigateTo' | 'redirectTo' | 'reLaunch' | 'switchT
  * - `string`: redirect to the URL with `uni.redirectTo`.
  * - object: select the navigation API. `method` defaults to `redirectTo`.
  */
-export type MiddlewareReturn
-  = | void
-    | boolean
-    | string
-    | {
-      url: string
-      method?: NavigateMethod
-      options?: Record<string, unknown>
-    }
+export type MiddlewareReturn =
+  | void
+  | boolean
+  | string
+  | {
+    url: string
+    method?: NavigateMethod
+    options?: Record<string, unknown>
+  }
 
 export type Middleware = (to: RouteLocation, from?: RouteLocation) => MiddlewareReturn | Promise<MiddlewareReturn>
+
+/** Shape of the `virtual:uni-middleware` module exports. */
+export interface MiddlewareMap {
+  global?: Middleware[]
+  [route: string]: Middleware[] | undefined
+}
