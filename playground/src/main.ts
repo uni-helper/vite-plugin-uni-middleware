@@ -9,6 +9,7 @@ export function createApp() {
   const app = createSSRApp(App)
   const pinia = createPinia()
   const guard = createNavigationGuardPlugin(middlewares)
+  // Register Pinia before the guard so Pinia stores work inside route middlewares.
   app.use(pinia)
   app.use(guard)
   return {

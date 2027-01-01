@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { useStore } from '../../store'
+import { useAuthStore, useVipStore } from '../../store'
 
-const store = useStore()
+const authStore = useAuthStore()
+const vipStore = useVipStore()
 const pages = [
   {
     path: '/pages/auth/index',
@@ -17,8 +18,8 @@ const pages = [
 <template>
   <view>
     <view>index page</view>
-    <view>isLogin: {{ store.isLogin }}</view>
-    <view>isVip: {{ store.isVip }}</view>
+    <view>isLogin (reactive): {{ authStore.isLogin }}</view>
+    <view>isVip (pinia): {{ vipStore.isVip }}</view>
     <navigator
       v-for="nav in pages"
       :key="nav.path"
