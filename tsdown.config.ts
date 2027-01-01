@@ -5,8 +5,7 @@ export default defineConfig({
   format: 'esm',
   dts: true,
   deps: {
-    // vue 只在类型里出现。把它的声明内联进 dist 会造出第二份 App / ObjectPlugin，
-    // 使用方的 app.use() 收不了这个类型
+    // Keep `vue` external. Inlined declarations create duplicate `App` and `ObjectPlugin` types and break `app.use()`.
     neverBundle: ['vue'],
   },
 })

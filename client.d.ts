@@ -1,5 +1,5 @@
 declare module 'virtual:uni-middleware' {
-  // 类型统一从 runtime 导出取，避免这里和 src/runtime/types.ts 各写一份
+  // Import runtime types from the package export to keep one declaration source.
   import type { Middleware } from '@uni-helper/vite-plugin-uni-middleware/runtime'
 
   export const middlewares: {

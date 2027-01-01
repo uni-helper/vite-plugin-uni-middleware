@@ -41,7 +41,10 @@ import UniMiddleware from '@uni-helper/vite-plugin-uni-middleware'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [Uni(), UniMiddleware()],
+  plugins: [
+    Uni(),
+    UniMiddleware()
+  ],
 })
 ```
 
@@ -185,7 +188,7 @@ flowchart TD
 
 两条路径不会重复执行同一组中间件。拦截器放行的页面显示时，守卫直接跳过。同一页面再次显示时，例如应用从后台回到前台，中间件只执行一次。
 
-如果页面互相跳转，守卫会阻止循环。守卫记录已经离开的页面。如果下一次跳转回到列表中的页面，守卫停止跳转并报错。
+如果页面重定向到自身或形成循环，守卫会阻止跳转。守卫记录已经离开的页面。如果目标路由等于当前路由或出现在列表中，守卫停止跳转并报错。
 
 ## 中间件返回值
 
@@ -224,7 +227,7 @@ interface RouteLocation {
 ## 已知问题
 
 - TabBar 点击、冷启动和 H5 直接修改地址栏时，页面先显示，守卫后检查。受保护的页面会短暂渲染。如果需要完全避免闪现，请把受保护页面放在普通页面中，不要放在 TabBar 中。
-- 被拦下的导航不触发 `success` 和 `fail` 回调。这是 uni-app 拦截器的行为。中间件返回跳转地址时，调用方的回调会附加到那次跳转。
+- 被拦下的导航不触发 `success` 和 `fail` 回调。这是 uni-app 拦截器的行为。中间件返回跳转地址时，守卫保留 `options` 中的回调并附加调用方回调。两者都传入时，先执行 `options` 回调，再执行调用方回调。
 - 守卫在客户端运行，只能控制界面。接口权限必须在服务端校验。
 - playground 构建已验证 H5 和微信小程序。App 平台尚未验证。uni-app x 蒸汽模式按官方运行时 API 实现。当前仓库没有 uni-app x 构建验证。
 
@@ -252,7 +255,7 @@ function defineMiddleware(middleware: Middleware): Middleware
 function createNavigationGuardPlugin(middlewares: MiddlewareMap): ObjectPlugin
 ```
 
-创建 Vue 插件。在 `main.ts` 中使用 `app.use()` 注册插件。`middlewares` 是虚拟模块 `virtual:uni-middleware` 导出的映射。注册执行两项操作。第一项是给四个导航 API 添加拦截器。第二项是安装页面显示后的兜底检查。经典 uni-app 使用 `app.mixin()` 混入 `onShow`。uni-app x 检测到 `uni.onAppRoute` 时，插件改用应用路由事件，不调用 `app.mixin()`。
+创建 Vue 插件。在 `main.ts` 中使用 `app.use()` 注册插件。`middlewares` 是虚拟模块 `virtual:uni-middleware` 导出的映射。注册执行两项操作。第一项是给四个导航 API 添加拦截器。第二项是安装页面显示后的兜底检查。经典 uni-app 使用 `app.mixin()` 混入 `onShow`。当运行时同时提供 `uni.onBeforeAppRoute` 和 `uni.onAppRoute` 时，插件改用应用路由事件，不调用 `app.mixin()`。
 
 中间件表必须由调用方传入。运行时不导入虚拟模块。虚拟模块导入中间件文件。中间件文件通常也导入运行时，例如 `defineMiddleware` 或自己的 store。uni-app 会把这两部分分到互相 `require` 的 chunk 中。构建会报 `Circular chunk`。小程序产物中的 `middleware/*.js` 还会在 `common/vendor.js` 定义导出前调用它。
 
@@ -261,16 +264,23 @@ function createNavigationGuardPlugin(middlewares: MiddlewareMap): ObjectPlugin
 ```ts
 type Middleware = (to: RouteLocation, from?: RouteLocation) => MiddlewareReturn | Promise<MiddlewareReturn>
 
-type MiddlewareReturn
-  = | void
-    | boolean
-    | string
-    | {
-      url: string
-      method?: 'navigateTo' | 'redirectTo' | 'reLaunch' | 'switchTab'
-      options?: Record<string, unknown>
-    }
+interface MiddlewareMap {
+  global?: Middleware[]
+  [route: string]: Middleware[] | undefined
+}
+
+type MiddlewareReturn =
+  | void
+  | boolean
+  | string
+  | {
+    url: string
+    method?: 'navigateTo' | 'redirectTo' | 'reLaunch' | 'switchTab'
+    options?: Record<string, unknown>
+  }
 ```
+
+主入口还导出 `Options` 和 `UserOptions` 类型，供插件配置封装使用。
 
 ### 虚拟模块
 
@@ -287,7 +297,9 @@ type MiddlewareReturn
 - 顶层 `middleware` 是全局中间件。每个页面都执行它。
 - `pages[].middleware` 只作用于该页面。
 - `subPackages[].pages[].middleware` 只作用于该子包页面。插件用子包的 `root` 加页面 `path` 拼出完整路由。该路由与 `getCurrentPages()` 返回的 `route` 相同。插件用完整路由作为虚拟模块的 key。
-- 插件也接受全小写的 `subpackages` 写法。
+- 插件同时读取并合并 `subPackages` 和 `subpackages`。
+- 插件去除主包和子包路由段的首尾斜杠。
+- 如果 `middleware` 字段不是数组，构建抛出 `TypeError` 并指出引用位置。
 - 全局中间件先执行，页面中间件后执行。同一层按 `middleware` 数组的顺序执行。同一个名字写两遍时，守卫只执行一次。
 - 在 `src/middleware` 中找不到名字时，构建失败。终端输出列出已扫描到的名字。
 
@@ -353,7 +365,11 @@ import UniPages from '@uni-helper/vite-plugin-uni-pages'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [UniPages(), Uni(), UniMiddleware()],
+  plugins: [
+    UniPages(),
+    Uni(),
+    UniMiddleware()
+  ],
 })
 ```
 
@@ -395,7 +411,7 @@ uni-pages 0.4 起移除 `<route>` 自定义块。写在该块中的字段不会�
 - 构建期
   1. 插件扫描 `middlewareDir` 中的 `.js` 和 `.ts` 文件。插件按文件路径推导中间件名。规则见[中间件名](#中间件名)。插件不扫描 `.uts` 和 `.d.ts` 文件。
   2. 插件读取 `pages.json`。插件把顶层 `middleware`、`pages[].middleware` 和 `subPackages[].pages[].middleware` 中的名字替换为扫描到的函数。对于子包页面，插件先用 `root` 和页面 `path` 拼出完整路由。如果名字不存在，构建失败。
-  3. 插件生成虚拟模块 `virtual:uni-middleware`。开发时，修改中间件或 pages.json 会触发整页刷新。
+  3. 插件生成虚拟模块 `virtual:uni-middleware`。插件只导入被引用的中间件，只输出配置了中间件的页面。开发服务器模式和构建监听模式（`build --watch`）都会监听 `pages.json` 和 `middlewareDir`。
 - 运行期
   1. `main.ts` 导入虚拟模块。`main.ts` 把中间件表传给 `createNavigationGuardPlugin(middlewares)`。然后 `main.ts` 使用 `app.use()` 注册插件。经典 uni-app 使用 `onShow` mixin 执行页面兜底。uni-app x 使用 `uni.onBeforeAppRoute` 和 `uni.onAppRoute` 执行页面兜底。
   2. 导航时，守卫按「全局 → 页面」的顺序执行中间件。第一个不放行的结果决定后续处理。如果中间件放行，导航按原参数继续。如果中间件返回跳转地址，守卫改道。如果中间件返回 `false`，守卫取消导航或回退。

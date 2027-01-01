@@ -5,7 +5,7 @@
 ## 前置条件
 
 - [Node.js](https://nodejs.org/) 26（见仓库根目录 `.node-version`）。
-- [pnpm](https://pnpm.io/) 12.18.0（见根 `package.json` 的 `packageManager` 字段，可用 [corepack](https://nodejs.org/api/corepack.html) 启用）。
+- [pnpm](https://pnpm.io/) 12.31.0（见根 `package.json` 的 `packageManager` 字段，可用 [corepack](https://nodejs.org/api/corepack.html) 启用）。
 
 ## 仓库结构
 
@@ -26,8 +26,8 @@
 │   ├── guard.test.ts     # 运行时守卫，用手写的假 uni 运行时驱动
 │   ├── runtime.test.ts   # createNavigationGuardPlugin 的参数校验与兜底注册
 │   ├── scan.test.ts      # 中间件名推导、重名警告与合法 import 标识符
-│   ├── context.test.ts   # 虚拟模块生成、中间件顺序、子包页面中间件、pages.json 解析失败
-│   ├── index.test.ts     # HMR 路径匹配
+│   ├── context.test.ts   # 虚拟模块生成、裁剪、斜杠规范化、非数组校验、pages.json 解析失败
+│   ├── index.test.ts     # HMR 与 build watch 路径监听
 │   ├── uni-app-x.test.ts # uni-app x 默认目录、显式选项、文件过滤
 │   ├── helpers/          # 测试共用辅助代码
 │   │   └── fake-uni.ts   # 假的 uni 运行时与拦截器队列
@@ -89,7 +89,7 @@ pnpm vitest run -t "redirect"        # 按用例名筛选
 
 1. `VitePluginUniMiddleware` 解析选项，并创建 `Context`。uni-app x 项目使用项目根目录的默认路径。
 2. 虚拟模块被请求时，`Context` 扫描 `.js` 和 `.ts` 中间件，读取 pages.json，并拼出 `middlewares` 映射。
-3. `main.ts` 把映射传给 `createNavigationGuardPlugin`。守卫给四个导航 API 添加拦截器。经典 uni-app 使用 `onShow` mixin 执行页面兜底。uni-app x 使用 `uni.onBeforeAppRoute` 和 `uni.onAppRoute` 执行页面兜底。
+3. `main.ts` 把映射传给 `createNavigationGuardPlugin`。守卫给四个导航 API 添加拦截器。经典 uni-app 使用 `onShow` mixin 执行页面兜底。运行时同时提供 `uni.onBeforeAppRoute` 和 `uni.onAppRoute` 时，插件改用应用路由事件执行页面兜底。
 4. 守卫按「全局 → 页面」执行中间件。第一个不放行的结果决定改道、取消或继续。
 
 ## 提交规范
@@ -117,7 +117,7 @@ pnpm vitest run -t "redirect"        # 按用例名筛选
 
 - 一个 PR 只解决一个问题。保持改动聚焦。如果发现无关问题，请另开 PR。
 - 用法变化时，请同步更新 README、`test/` 和 playground 示例。
-- CI 在 Ubuntu、macOS 和 Windows 上运行 Node 22、24、26。CI 依次执行 build、lint、test、typecheck 和 playground 的 H5、微信小程序构建。全部通过后再合并。
+- CI 在 Ubuntu、macOS 和 Windows 上运行 Node 22、24、26。CI 依次执行 build、lint、test、typecheck、playground typecheck（`vue-tsc --noEmit`）和 playground 的 H5、微信小程序构建。全部通过后再合并。
 - 较大的改动建议先到 [Issues](https://github.com/uni-helper/vite-plugin-uni-middleware/issues) 讨论。
 - 推送分支并打开 Pull Request。请在 PR 中说明改动动机。
 
