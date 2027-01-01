@@ -6,6 +6,8 @@ import { resolvedVirtualModuleId, virtualModuleId } from './constant'
 import { Context } from './context'
 import { defaultMiddlewareDir, defaultPagesJsonPath, defaultProgramRoot } from './uni-app-x'
 
+export type { Options, UserOptions } from './types'
+
 function resolveOptions(userOptions: UserOptions): ResolvedOptions {
   return {
     middlewareDir: userOptions.middlewareDir ?? defaultMiddlewareDir(),
@@ -17,23 +19,24 @@ function resolveOptions(userOptions: UserOptions): ResolvedOptions {
 export function VitePluginUniMiddleware(userOptions: UserOptions = {}): Plugin {
   const options = resolveOptions(userOptions)
   const ctx = new Context(options)
+  const pagesJsonPath = normalizePath(
+    resolve(options.programRoot, options.pagesJsonPath),
+  )
+  const middlewareDirPath = normalizePath(
+    resolve(options.programRoot, options.middlewareDir),
+  )
   return {
     name: 'vite-plugin-uni-middleware',
     configureServer({ watcher, moduleGraph, ws }) {
       // Use the same root as the context.
       // If config.root and programRoot differ, the watcher cannot find the correct files.
-      const pagesJsonPath = normalizePath(
-        resolve(options.programRoot, options.pagesJsonPath),
-      )
-      const middlewareDirPath = normalizePath(
-        resolve(options.programRoot, options.middlewareDir),
-      )
       const middlewareDirPrefix = middlewareDirPath.endsWith('/')
         ? middlewareDirPath
         : `${middlewareDirPath}/`
       const isMiddlewareFile = (path: string): boolean =>
         normalizePath(path).startsWith(middlewareDirPrefix)
       watcher.add(pagesJsonPath)
+      watcher.add(middlewareDirPath)
       const reloadModule = (module: ModuleNode | undefined, path = '*'): void => {
         if (module) {
           moduleGraph.invalidateModule(module)
@@ -56,7 +59,8 @@ export function VitePluginUniMiddleware(userOptions: UserOptions = {}): Plugin {
           updateVirtualModule()
       })
       watcher.on('add', (path) => {
-        if (isMiddlewareFile(path))
+        const normalized = normalizePath(path)
+        if (pagesJsonPath === normalized || isMiddlewareFile(normalized))
           updateVirtualModule()
       })
       watcher.on('unlink', (path) => {
@@ -71,6 +75,9 @@ export function VitePluginUniMiddleware(userOptions: UserOptions = {}): Plugin {
     },
     load(id) {
       if (id === resolvedVirtualModuleId) {
+        // Build watch mode does not call `configureServer`. Register watch targets here.
+        this?.addWatchFile?.(pagesJsonPath)
+        this?.addWatchFile?.(middlewareDirPath)
         return ctx.virtualModule()
       }
     },

@@ -50,21 +50,35 @@ export class Context {
       )
     }
 
-    return `${this.middlewareImports.join('\n')}
+    // Import only referenced middlewares and emit only pages that declare middlewares.
+    const globalMiddlewares = this.globalMiddlewares
+    const pageEntries = this.pagesMiddlewares.filter(entry => entry.value.length > 0)
+    const used = new Set([
+      ...globalMiddlewares,
+      ...pageEntries.flatMap(entry => entry.value),
+    ])
+    const imports = this.middlewares
+      .filter(middleware => used.has(middleware))
+      .map(v => `import ${v.value} from ${JSON.stringify(v.path)};`)
+    const pageLines = pageEntries.map(
+      v => `${JSON.stringify(v.key)}: [${v.value.map(item => item.value).join(',')}]`,
+    )
+
+    return `${imports.join('\n')}
     export const middlewares = {
-      global: [${this.globalMiddlewares.map(v => v.value).join(',')}],
-      ${this.pagesMiddlewaresCode.join(',\n')}
+      global: [${globalMiddlewares.map(v => v.value).join(',')}],
+      ${pageLines.join(',\n')}
     }`
   }
 
   get pagesMiddlewaresCode(): string[] {
-    return this.pagesMiddlewares.map(
-      v => `"${v.key}": [${v.value.map(v => v.value).join(',')}]`,
-    )
+    return this.pagesMiddlewares
+      .filter(entry => entry.value.length > 0)
+      .map(v => `${JSON.stringify(v.key)}: [${v.value.map(item => item.value).join(',')}]`)
   }
 
   get middlewareImports(): string[] {
-    return this.middlewares.map(v => `import ${v.value} from "${v.path}";`)
+    return this.middlewares.map(v => `import ${v.value} from ${JSON.stringify(v.path)};`)
   }
 
   get globalMiddlewares(): Middleware[] {
@@ -77,12 +91,21 @@ export class Context {
   get pagesMiddlewares(): { value: Middleware[], key: string }[] {
     // A subpackage page route is the root plus the page path.
     // This route matches the route from `getCurrentPages()`.
-    const subPackages = this.pagesJson.subPackages ?? this.pagesJson.subpackages ?? []
+    const subPackages = [
+      ...(this.pagesJson.subPackages ?? []),
+      ...(this.pagesJson.subpackages ?? []),
+    ]
     const pages = [
-      ...(this.pagesJson.pages ?? []),
+      ...(this.pagesJson.pages ?? []).map(page => ({
+        ...page,
+        path: normalizeRouteSegment(page.path),
+      })),
       ...subPackages.flatMap(subPackage => (subPackage.pages ?? []).map(page => ({
         ...page,
-        path: `${subPackage.root}/${page.path}`,
+        path: [
+          normalizeRouteSegment(subPackage.root),
+          normalizeRouteSegment(page.path),
+        ].filter(Boolean).join('/'),
       }))),
     ]
     return pages.map((page) => {
@@ -101,14 +124,20 @@ export class Context {
    * Run middlewares in the order that pages.json lists them.
    * If a name occurs more than once, run it only once.
    *
-   * Throw an error when a name is unknown.
-   * If the plugin skipped an unknown name, auth middlewares could fail silently.
+   * Throw a TypeError when the value is not an array.
+   * Throw an Error when a name is unknown, so auth middlewares do not fail silently.
    */
-  findMiddlewaresByMiddlewareNameList(names: string[] = [], where = 'pages.json'): Middleware[] {
-    return [...new Set(names)].flatMap((name) => {
+  findMiddlewaresByMiddlewareNameList(names: unknown, where = 'pages.json'): Middleware[] {
+    if (names === undefined)
+      return []
+    if (!Array.isArray(names))
+      throw new TypeError(`[vite-plugin-uni-middleware] ${where} must be an array of middleware names`)
+    return [
+      ...new Set(names),
+    ].flatMap((name) => {
       const middleware = this.middlewares.find(m => m.name === name)
       if (!middleware) {
-        throw new Error(this.missingMiddlewareMessage(name, where))
+        throw new Error(this.missingMiddlewareMessage(String(name), where))
       }
       return [middleware]
     })
@@ -121,4 +150,8 @@ export class Context {
       : `${this.options.middlewareDir} 里没有扫描到任何中间件文件`
     return `找不到中间件 "${name}"，引用位置为 ${where}，${candidates}`
   }
+}
+
+function normalizeRouteSegment(value: string): string {
+  return value.replace(/^\/+|\/+$/g, '')
 }
