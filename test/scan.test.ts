@@ -13,7 +13,14 @@ it('derives middleware names from the file path', async () => {
   const files = await scanMiddlewares(options('middleware'))
 
   // The middleware name examples in README use this name set.
-  expect(files.map(file => file.name)).toEqual(['auth', 'blogPosts', 'global', 'userProfile', 'userList', 'vip'])
+  expect(files.map(file => file.name)).toEqual([
+    'auth',
+    'blogPosts',
+    'global',
+    'userProfile',
+    'userList',
+    'vip',
+  ])
 })
 
 it('names an index file after its directory', async () => {

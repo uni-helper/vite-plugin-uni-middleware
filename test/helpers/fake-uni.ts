@@ -49,7 +49,10 @@ export function createFakeUni(options: { routeEvents?: boolean } = {}): FakeUni 
 
   const uni = {
     addInterceptor(method: string, hook: { invoke: (args: NavigationArgs) => unknown }): void {
-      interceptors.set(method, [...(interceptors.get(method) ?? []), hook.invoke])
+      interceptors.set(method, [
+        ...(interceptors.get(method) ?? []),
+        hook.invoke,
+      ])
     },
     navigateTo: (args: NavigationArgs) => run('navigateTo', args),
     redirectTo: (args: NavigationArgs) => run('redirectTo', args),
@@ -68,5 +71,11 @@ export function createFakeUni(options: { routeEvents?: boolean } = {}): FakeUni 
       : {}),
   }
 
-  return { uni, calls, failingUrls, beforeRouteCallbacks, routeCallbacks }
+  return {
+    uni,
+    calls,
+    failingUrls,
+    beforeRouteCallbacks,
+    routeCallbacks,
+  }
 }

@@ -10,12 +10,16 @@ export function isUniAppXProject(): boolean {
 
 /** Return the default middleware directory. uni-app-x uses `middleware` in the project root. */
 export function defaultMiddlewareDir(): string {
-  return isUniAppXProject() ? 'middleware' : 'src/middleware'
+  return isUniAppXProject()
+    ? 'middleware'
+    : 'src/middleware'
 }
 
 /** Return the default pages.json path. uni-app-x uses `pages.json` in the project root. */
 export function defaultPagesJsonPath(): string {
-  return isUniAppXProject() ? 'pages.json' : 'src/pages.json'
+  return isUniAppXProject()
+    ? 'pages.json'
+    : 'src/pages.json'
 }
 
 /** Return the default program root. uni-app-x uses `UNI_INPUT_DIR` when the variable is set. */

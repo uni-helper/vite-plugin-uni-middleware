@@ -12,7 +12,12 @@ export async function scanMiddlewares(options: ResolvedOptions): Promise<Middlew
   // .d.ts files contain types only and have no runtime export.
   // The plugin cannot load either file type as a middleware.
   const files = await glob('**/*.{js,ts}', {
-    ignore: ['node_modules', '.git', '**/__*__/*', '**/*.d.ts'],
+    ignore: [
+      'node_modules',
+      '.git',
+      '**/__*__/*',
+      '**/*.d.ts',
+    ],
     onlyFiles: true,
     cwd: resolve(options.programRoot, options.middlewareDir),
     expandDirectories: false,
